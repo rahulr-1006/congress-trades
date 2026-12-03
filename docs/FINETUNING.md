@@ -62,8 +62,49 @@ congress-trades distill eval --model runs/llama-1b/llama-1b-Q4_K_M.gguf \
 | Llama 3.2 1B LoRA, Q8_0 | | | 1.32 GB |
 | Llama 3.2 1B LoRA, F16 | | | 2.48 GB |
 
-The 1B's 25 tok/s is far below what the hardware should do for a 1B model, so the next
-systems task is profiling where the time goes (grammar sampling vs. prefill vs. decode).
+### Profiling: where the 1B's time goes
+
+The 1B's 25 tok/s was far below what the hardware should do. `scripts/profile_decode.py`
+splits every call into prefill / decode / everything else using llama.cpp's own perf
+counters, on the 8 validation statements (mean prompt 1,237 tokens, 116 generated tokens
+with the schema).
+
+```bash
+python scripts/profile_decode.py --model runs/smoke-1b/smoke-1b-Q4_K_M.gguf \
+    --data data/distill-smoke/valid.jsonl --out data/profile.json
+python scripts/profile_decode.py --server http://127.0.0.1:8080 --modes schema \
+    --data data/distill-smoke/valid.jsonl        # llama-server -c 4096 -ngl 99 --cache-ram 0
+```
+
+Model alone (`llama-bench`, Q4_K_M, M1 Pro): **1,095 tok/s prefill, 88 tok/s decode.**
+
+| 1B Q4_K_M, schema-constrained | p50 latency | end-to-end tok/s | time in sampler/grammar |
+| --- | --- | --- | --- |
+| llama-cpp-python, fresh cache | 4,636 ms | 22 | 46% |
+| llama-cpp-python, prefix reuse | 4,132 ms | 23 | 51% |
+| llama-server, fresh cache | 2,495 ms | 45 | ≈0 (gen 76 tok/s incl. grammar) |
+| llama-server, prefix reuse | **2,108 ms** | **53** | ≈0 (gen 79 tok/s incl. grammar) |
+
+Findings:
+
+- **The bottleneck was the sampler, not the model.** In the bindings, grammar enforcement
+  cost **~21 ms per generated token**, more than the forward pass itself (~14 ms). Without a
+  grammar, sampling overhead is ~1 ms/token.
+- **Cause:** llama-cpp-python builds its sampler chain as `penalties → grammar → top_k → …`,
+  so the grammar checks all ~128k Llama-3 vocab entries at every step. llama.cpp's own
+  `common_sampler` (used by llama-server) samples first and only runs the grammar on the
+  chosen token, falling back to the full vocab only if it is rejected.
+- **Same model, same schema, same 100% valid-JSON rate: llama-server is ~2x faster
+  end to end.** Schema → GBNF compilation is negligible (0.1 ms).
+- **Prefix reuse** of the shared system prompt + header (405 of 1,237 tokens) saves ~15%;
+  prefill is now the next-largest cost (~1/3 of a server call).
+- Benchmarking gotcha: llama-server's RAM prompt cache (`--cache-ram`, on by default)
+  remembers whole earlier prompts, so re-running the same statements makes prefill look
+  nearly free. Profile with `--cache-ram 0`.
+
+Next: switch `LlamaCppEngine` to a llama-server backend (also gives parallel slots for
+batching a whole hearing), and shorten prompts by moving the hearing header out of the
+per-statement prefix.
 
 ## 1. Data
 

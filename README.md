@@ -159,7 +159,8 @@ No edge from mentions alone, which is the expected null result and the bar to be
 - [x] Distillation pipeline: local 14B teacher → LoRA students → GGUF → quantization ([docs](docs/FINETUNING.md))
 - [x] Grammar-constrained decoding from JSON schemas
 - [ ] Full teacher run + student/quantization matrix (accuracy vs. latency vs. memory)
-- [ ] Profile student decode speed (grammar vs. prefill vs. decode)
+- [x] Profile student decode speed: grammar sampling in the Python bindings was >50% of latency; llama-server is ~2x faster ([docs](docs/FINETUNING.md#profiling-where-the-1bs-time-goes))
+- [ ] llama-server engine backend (parallel slots, C++ sampler)
 - [ ] Hand-labeled gold set for extraction accuracy (backlog)
 - [ ] Live hearing audio → text with whisper.cpp
 - [ ] C++ event-driven backtest core (pybind11)
