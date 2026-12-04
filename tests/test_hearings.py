@@ -65,3 +65,20 @@ def test_list_packages_dedupes_and_sorts(monkeypatch):
 def test_html_to_text_strips_tags_and_unescapes():
     raw = b"<html><pre>    Mr. Smith. AT&amp;T &#8212; and Intel.</pre></html>"
     assert html_to_text(raw) == "    Mr. Smith. AT&T — and Intel."
+
+
+def test_parse_statements_handles_gpo_turn_markers_and_two_word_names():
+    text = (
+        "    Senator Van Hollen. Thank you, Mr. Chairman.\n"
+        "    Ms. DeGette. Let me interrupt.\n"
+        "    Senator Van Hollen [continuing]. As I was saying, Pfizer.\n"
+        "    Mr. Duncan [presiding]. The Chair recognizes Dr. Unruh Cohen.\n"
+        "    The Chairman [continuing]. Back to you.\n"
+        "    Dr. Unruh Cohen. Thank you.\n"
+    )
+    sts = parse_statements("CHRG-x", text)
+    assert [s.speaker for s in sts] == [
+        "Senator Van Hollen", "Ms. DeGette", "Senator Van Hollen", "Mr. Duncan",
+        "The Chairman", "Dr. Unruh Cohen",
+    ]
+    assert sts[2].text == "As I was saying, Pfizer."

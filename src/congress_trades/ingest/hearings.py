@@ -23,12 +23,15 @@ CONTENT_URL = "https://www.govinfo.gov/content/pkg/{pid}/html/{pid}.htm"
 MODS_URL = "https://www.govinfo.gov/metadata/pkg/{pid}/mods.xml"
 MODS_NS = {"m": "http://www.loc.gov/mods/v3"}
 
+_NAME = r"[A-Z][A-Za-z'\-]+(?: [A-Z][A-Za-z'\-]+)?"  # one or two words: "Van Hollen"
 SPEAKER_RE = re.compile(
     r"^ {4}("
-    r"(?:Mr|Ms|Mrs|Dr)\. [A-Z][A-Za-z'\-]+(?: [A-Z][A-Za-z'\-]+)?"
-    r"|(?:Chairman|Chairwoman|Chair|Senator|Secretary|Ambassador|General|Admiral) [A-Z][A-Za-z'\-]+"
+    rf"(?:Mr|Ms|Mrs|Dr)\. {_NAME}"
+    rf"|(?:Chairman|Chairwoman|Chair|Senator|Secretary|Ambassador|General|Admiral) {_NAME}"
     r"|The (?:Chairman|Chairwoman|Chair)"
-    r")\. (.*)$"
+    # GPO marks a resumed turn after an interruption, or a member taking the gavel. Both
+    # start a new turn; the marker is not part of the speaker's name.
+    r")(?: \[(?:continuing|presiding)\])?\. (.*)$"
 )
 COMMITTEE_RE = re.compile(r"^((?:SUB)?COMMITTEE ON [A-Z ,&'\-]+?)\s*$")
 PACKAGE_RE = re.compile(r"CHRG-\d+[a-z]+\d+")
