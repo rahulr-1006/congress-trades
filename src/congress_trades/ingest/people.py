@@ -12,7 +12,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 MODS_NS = {"m": "http://www.loc.gov/mods/v3"}
 
@@ -21,6 +21,23 @@ _HONORIFICS = {
     "hon", "honorable", "the", "judge", "dr", "mr", "ms", "mrs", "adm", "admiral", "gen",
     "general", "lt", "col", "maj", "capt", "sgt", "rev", "prof", "sen", "rep", "ambassador",
 }
+# "Mr. Johnson of Louisiana": transcripts add the state when two members share a surname.
+STATES = {
+    "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
+    "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE", "Florida": "FL", "Georgia": "GA",
+    "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA",
+    "Kansas": "KS", "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
+    "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS",
+    "Missouri": "MO", "Montana": "MT", "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH",
+    "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY", "North Carolina": "NC",
+    "North Dakota": "ND", "Ohio": "OH", "Oklahoma": "OK", "Oregon": "OR", "Pennsylvania": "PA",
+    "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD", "Tennessee": "TN",
+    "Texas": "TX", "Utah": "UT", "Vermont": "VT", "Virginia": "VA", "Washington": "WA",
+    "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY", "Guam": "GU", "Samoa": "AS",
+}
+CHAIR_LABELS = {"The Chairman", "The Chairwoman", "The Chair"}
+PRESIDING = "presiding"  # Participant.description marking the member who opened the hearing
+
 # Comma-separated chunks after a witness name that are credentials, not affiliation.
 _CREDENTIAL = re.compile(
     r"^(?:jr|sr|ii|iii|iv|ph\.?d|m\.?d|j\.?d|m\.?b\.?a|m\.?p\.?h|pharmd|esq|cpa|cfa|faca|"
@@ -102,28 +119,57 @@ def parse_participants(root: ET.Element) -> list[Participant]:
 def speaker_surname(speaker: str) -> tuple[str, ...]:
     """Family-name tokens of a transcript speaker label; empty when it names no one.
 
-    "Senator Van Hollen" -> ("van", "hollen"); "The Chairman" -> ().
+    "Senator Van Hollen" -> ("van", "hollen"); "Mr. Johnson of Georgia" -> ("johnson",);
+    "The Chairman" -> ().
     """
-    if speaker.startswith("The "):
+    if speaker in CHAIR_LABELS or " " not in speaker:
         return ()
-    return _tokens(speaker.split(" ", 1)[1]) if " " in speaker else ()
+    return _tokens(speaker.split(" ", 1)[1].split(" of ")[0])
+
+
+def speaker_state(speaker: str) -> str | None:
+    """USPS code from a "Mr. Johnson of Georgia" label, else None."""
+    _, sep, state = speaker.partition(" of ")
+    return STATES.get(state) if sep else None
+
+
+def with_presiding(participants: list[Participant], name: str | None) -> list[Participant]:
+    """Mark the presiding member, adding them if MODS's partial roster left them out."""
+    if not name:
+        return participants
+    want = _family_tokens(name)
+    members = [p for p in participants if p.role == "member"]
+    hits = ([p for p in members if _family_tokens(p.name) == want]
+            or [p for p in members if _family_tokens(p.name)[-1:] == want[-1:]])
+    if len(hits) == 1:
+        return [replace(p, description=PRESIDING) if p is hits[0] else p for p in participants]
+    return [*participants, Participant(name, "member", description=PRESIDING)]
 
 
 def resolve_speakers(
     speakers: Iterable[str], participants: Iterable[Participant]
 ) -> dict[str, Participant]:
-    """Map each speaker label to the one participant whose name ends with its surname.
+    """Map each speaker label to the one participant it can only mean.
 
-    Speakers with no match, or more than one (two members named Garcia), are left out:
-    a wrong attribution is worse than none.
+    Surnames must match the end of the participant's name, and a "of <State>" label must
+    match the member's state. "The Chairman" is the presiding member. Speakers with no
+    match, or more than one (two members named Garcia), are left out: a wrong attribution
+    is worse than none.
     """
+    participants = list(participants)
     people = [(p, _family_tokens(p.name)) for p in participants]
+    chair = [p for p in participants if p.description == PRESIDING]
     out = {}
     for speaker in set(speakers):
-        surname = speaker_surname(speaker)
+        if speaker in CHAIR_LABELS:
+            if len(chair) == 1:
+                out[speaker] = chair[0]
+            continue
+        surname, state = speaker_surname(speaker), speaker_state(speaker)
         if not surname:
             continue
-        hits = [p for p, toks in people if toks[-len(surname):] == surname]
+        hits = [p for p, toks in people if toks[-len(surname):] == surname
+                and (state is None or p.state == state)]
         if len(hits) == 1:
             out[speaker] = hits[0]
     return out

@@ -8,6 +8,7 @@ from congress_trades.ingest.hearings import (
     list_packages,
     parse_committee,
     parse_mods,
+    parse_presiding,
     parse_statements,
 )
 
@@ -50,6 +51,29 @@ def test_build_hearing_falls_back_to_transcript_committee_and_issue_date():
     assert h.held_on == date(2023, 6, 20)
     assert h.published_on is None
     assert h.committee.startswith("Subcommittee On Innovation")
+
+
+def test_parse_statements_keeps_of_state_disambiguation_in_the_label():
+    text = ("    Mr. Johnson of Louisiana. I yield back.\n"
+            "    Mr. Jackson of North Carolina [continuing]. Thank you.\n")
+    assert [s.speaker for s in parse_statements("P", text)] == [
+        "Mr. Johnson of Louisiana", "Mr. Jackson of North Carolina"]
+
+
+def test_parse_presiding_handles_gpo_variants():
+    def opening(tail):
+        return ("    The committee met, pursuant to notice, at 10 a.m., in room \n"
+                f"2118, Rayburn House Office Building, {tail}\n"
+                "    Mr. Biggs. [Presiding.] The gentleman yields back.\n")
+
+    assert parse_presiding(opening("Hon. Mike Rogers (chairman of the committee) presiding.")) \
+        == "Mike Rogers"
+    assert parse_presiding(opening("the Hon. Jim Jordan \n[Chair of the Committee] presiding.")) \
+        == "Jim Jordan"
+    assert parse_presiding(opening("Hon. Cathy McMorris Rodgers, chair of the committee, "
+                                   "presiding.")) == "Cathy McMorris Rodgers"
+    # Only a mid-hearing "[Presiding.]" marker: no opening chair to report.
+    assert parse_presiding("    Mr. Biggs. [Presiding.] The gentleman yields back.\n") is None
 
 
 def test_list_packages_dedupes_and_sorts(monkeypatch):

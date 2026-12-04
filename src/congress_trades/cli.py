@@ -18,7 +18,7 @@ from .backtest import splits
 from .backtest.event_study import HORIZONS, run_event_study
 from .ingest import hearings as src
 from .ingest import house_ptr
-from .ingest.people import resolve_speakers
+from .ingest.people import resolve_speakers, with_presiding
 from .market import tickers as tk
 from .market.loader import load_prices
 from .signals import scoring
@@ -44,7 +44,7 @@ def _save(store: Store, pid: str, meta: dict | None = None) -> str:
         store.skip_package(pid, "no transcript text")
         return f"skip  {pid} (no transcript text)"
     store.save_hearing(hearing, statements, raw)
-    store.save_participants(pid, meta["participants"])
+    store.save_participants(pid, with_presiding(meta["participants"], src.parse_presiding(raw)))
     return (f"saved {pid}  held {hearing.held_on}  published {hearing.published_on}  "
             f"{len(statements):>4} stmts  {hearing.committee}: {hearing.title[:50]}")
 
@@ -149,7 +149,8 @@ def _backfill_year(
 
 
 def _enrich_one(store: Store, pid: str) -> str:
-    people = src.fetch_meta(pid)["participants"]
+    raw = store.raw_text(pid) or ""
+    people = with_presiding(src.fetch_meta(pid)["participants"], src.parse_presiding(raw))
     store.save_participants(pid, people)
     speakers = {st.speaker for st in store.statements(pid)}
     resolved = resolve_speakers(speakers, people)

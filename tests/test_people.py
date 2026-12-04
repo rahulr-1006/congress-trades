@@ -4,11 +4,14 @@ from pathlib import Path
 
 from congress_trades.ingest.hearings import parse_mods, parse_statements
 from congress_trades.ingest.people import (
+    PRESIDING,
     Participant,
     parse_participants,
     parse_witness,
     resolve_speakers,
+    speaker_state,
     speaker_surname,
+    with_presiding,
 )
 from congress_trades.models import Hearing, Statement
 from congress_trades.store import Store
@@ -79,6 +82,30 @@ def test_resolve_handles_multiword_accents_and_suffixes():
 def test_resolve_leaves_ambiguous_surnames_unresolved():
     people = [member("Sylvia Garcia", "TX"), member("Robert Garcia", "CA")]
     assert resolve_speakers(["Mr. Garcia"], people) == {}
+
+
+def test_state_label_disambiguates_shared_surnames():
+    people = [member("Mike Johnson", "LA"), member("Hank Johnson", "GA")]
+    assert speaker_state("Mr. Johnson of Georgia") == "GA"
+    got = resolve_speakers(["Mr. Johnson of Georgia", "Mr. Johnson", "Mr. Johnson of Ohio"],
+                           people)
+    assert {k: v.name for k, v in got.items()} == {"Mr. Johnson of Georgia": "Hank Johnson"}
+
+
+def test_the_chairman_is_the_presiding_member():
+    people = with_presiding([member("Mike Rogers", "AL"), member("Adam Smith", "WA")],
+                            "Mike Rogers")
+    got = resolve_speakers(["The Chairman", "Mr. Rogers"], people)
+    assert got["The Chairman"] is got["Mr. Rogers"]
+    assert got["The Chairman"].bioguide_id == "X000001"  # the MODS record, not a stub
+
+
+def test_presiding_member_missing_from_mods_roster_is_added():
+    people = with_presiding([member("Frank Pallone, Jr.")], "H. Morgan Griffith")
+    assert people[-1] == Participant("H. Morgan Griffith", "member", description=PRESIDING)
+    got = resolve_speakers(["Mr. Griffith", "The Chair"], people)
+    assert got["Mr. Griffith"] == got["The Chair"] == people[-1]
+    assert with_presiding(people[:1], None) == people[:1]
 
 
 def test_fixture_hearing_speakers_all_resolve():
