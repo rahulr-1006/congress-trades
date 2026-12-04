@@ -6,7 +6,11 @@ import argparse
 import statistics
 import sys
 import time
+import urllib.error
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from datetime import date, timedelta
+from http.client import HTTPException
 from pathlib import Path
 
 from .analysis import most_active
@@ -27,6 +31,11 @@ MARKET_COMMITTEES = [
 
 
 # ---------------------------------------------------------------- hearings
+# What one bad package can raise: network failures after http.get's retries (OSError covers
+# URLError and timeouts), truncated responses, malformed MODS XML, or missing dates.
+FETCH_ERRORS = (OSError, HTTPException, ET.ParseError, ValueError)
+
+
 def _save(store: Store, pid: str, meta: dict | None = None) -> str:
     hearing, statements, raw = src.fetch_hearing(pid, meta)
     if not statements:
@@ -37,32 +46,60 @@ def _save(store: Store, pid: str, meta: dict | None = None) -> str:
             f"{len(statements):>4} stmts  {hearing.committee}: {hearing.title[:50]}")
 
 
+def _isolated(store: Store, pid: str, fetch: Callable[[], str | None]) -> str | None:
+    """Run one package's fetch so its failure can't abort the rest of the run.
+
+    A 404 is recorded as a permanent skip; anything else is reported but not recorded, so
+    the next run retries it.
+    """
+    try:
+        return fetch()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            store.skip_package(pid, "http 404")
+            return f"skip  {pid} (http 404)"
+        return f"error {pid}: HTTP {e.code}"
+    except FETCH_ERRORS as e:
+        return f"error {pid}: {type(e).__name__}: {e}"
+
+
 def _hearings_fetch(args, store: Store) -> int:
+    errors = 0
     for pid in args.package_ids:
-        print(_save(store, pid))
-    return 0
+        msg = _isolated(store, pid, lambda pid=pid: _save(store, pid))
+        errors += msg.startswith("error")
+        print(msg)
+    return 1 if errors else 0
+
+
+def _backfill_one(store: Store, pid: str, wanted: list[str]) -> str | None:
+    """Fetch one package if its committee is wanted. None means filtered out."""
+    meta = src.fetch_meta(pid)
+    names = " | ".join(name for _, name in meta["committees"]).lower()
+    if wanted and not any(w in names for w in wanted):
+        store.skip_package(pid, f"committee: {names or '?'}")
+        return None
+    return _save(store, pid, meta)
 
 
 def _hearings_backfill(args, store: Store) -> int:
     wanted = [c.lower() for c in args.committee]
     pids = src.list_packages(args.year)
     print(f"{args.year}: {len(pids)} hearing packages on GovInfo")
-    saved = 0
+    saved = errors = 0
     for pid in pids:
         if saved >= args.limit:
             break
         if store.has_hearing(pid):
             continue
-        meta = src.fetch_meta(pid)
-        names = " | ".join(name for _, name in meta["committees"]).lower()
-        if wanted and not any(w in names for w in wanted):
-            store.skip_package(pid, f"committee: {names or '?'}")
+        msg = _isolated(store, pid, lambda pid=pid: _backfill_one(store, pid, wanted))
+        if msg is None:
             continue
-        msg = _save(store, pid, meta)
         saved += msg.startswith("saved")
+        errors += msg.startswith("error")
         print(msg)
-    print(f"Saved {saved} hearings.")
-    return 0
+    print(f"Saved {saved} hearings, {errors} errors.")
+    return 1 if errors else 0
 
 
 def _hearings_list(args, store: Store) -> int:
