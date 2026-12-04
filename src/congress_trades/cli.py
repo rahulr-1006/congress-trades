@@ -287,6 +287,8 @@ def _distill_eval(args, store: Store) -> int:
             pred = None
         ms = (time.perf_counter() - t0) * 1000
         agg.latencies_ms.append(ms)
+        if engine.last_timing:
+            agg.timings.append(engine.last_timing)
         if pred is not None:
             store.log_output(st, dataset.TASK, model_id, pred, ms, engine.last_usage)
         agg.add(ref, pred)
