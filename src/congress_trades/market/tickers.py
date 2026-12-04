@@ -42,13 +42,23 @@ STOPNAMES = {
     "atlantic", "central", "western", "eastern", "northern", "core", "nuclear", "solar",
     "water", "power", "oil", "gas", "steel", "home", "life", "credit", "post", "times",
     "world", "online", "digital", "smart", "clear", "bright", "standard", "focus", "impact",
+    # Found in the 2022-23 dev hearings: "joint hearing", the Celsius crypto lender (not
+    # Celsius Holdings), place names, and names that are rarely the company in a hearing.
+    "joint", "celsius", "duluth", "employers", "grande", "dana", "cato",
+    "waters",  # "Waters of the United States" (WOTUS rule), Rep. Maxine Waters
+    "travelers",
 }
 # Multi-word names that are generic phrases in hearing language, plus common first names.
 GENERIC_PHRASES = {
     "financial institutions", "community bankers", "national security", "first national",
     "american national", "federal reserve", "capital markets", "public storage",
+    "public policy", "american financial", "national bank", "american resources",
+    "tennessee valley authority",
     "dave", "john", "mike", "bob", "tom", "jim", "bill", "joe", "steve", "mark",
 }
+# Lowercase words that may precede a company name without making it part of a longer name.
+_LINKING = {"the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "by", "for",
+            "from", "with", "as", "like", "about", "than", "said", "says", "versus", "vs"}
 ALIASES = {
     "google": "GOOGL", "youtube": "GOOGL", "facebook": "META", "instagram": "META",
     "whatsapp": "META", "jpmorgan": "JPM", "jp morgan": "JPM", "goldman sachs": "GS",
@@ -92,6 +102,9 @@ def clean_name(security_name: str) -> str:
     toks = [t.lower().strip(".,") for t in _tokens(base)]
     while toks and toks[-1] in SUFFIXES:
         toks.pop()
+    # "The Joint Corp." must index as "joint" so the single-word stoplist applies to it.
+    while toks and toks[0] == "the":
+        toks.pop(0)
     return " ".join(toks)
 
 
@@ -157,13 +170,30 @@ class MentionIndex:
                 single = n == 1 and key not in self.aliases
                 acronym = single and toks[i].isupper()
                 person = single and (key[0] in excluded or (i > 0 and low[i - 1] in TITLES))
-                if key in self.index and toks[i][:1].isupper() and not acronym and not person:
+                longer = single and self._inside_longer_name(toks, low, i)
+                if (key in self.index and toks[i][:1].isupper() and not acronym and not person
+                        and not longer):
                     hits.setdefault(self.index[key], " ".join(toks[i : i + n]))
                     i += n
                     break
             else:
                 i += 1
         return hits
+
+    @staticmethod
+    def _inside_longer_name(toks: list[str], low: list[str], i: int) -> bool:
+        """A one-word match touching another capitalized word is usually part of a longer
+        proper noun: "Maxine Waters", "Cato Institute", "Rio Grande", "Celsius Network".
+        Corporate suffixes ("Microvast Holdings") and linking words ("The Microvast") don't
+        count. Statement-initial words are capitalized anyway, so they don't count either.
+        """
+        def capitalized(j: int) -> bool:
+            return toks[j][:1].isupper() and not toks[j].isupper()
+
+        prev_is_name = i > 0 and capitalized(i - 1) and low[i - 1] not in _LINKING and i - 1 > 0
+        next_is_name = (i + 1 < len(toks) and capitalized(i + 1)
+                        and low[i + 1] not in SUFFIXES and low[i + 1] not in _LINKING)
+        return prev_is_name or next_is_name
 
 
 def speaker_surnames(speakers: Iterable[str]) -> set[str]:
