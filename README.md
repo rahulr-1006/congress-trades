@@ -169,6 +169,18 @@ First baseline run (23 hearings from 2023, 96 events, `published` timing):
 
 No edge from mentions alone, which is the expected null result and the bar to beat.
 
+Calendar-time rerun (625 hearings from 2022–23, 1,582 events, `published`, 20-day hold,
+Carhart 4-factor, net of 10 bps/side, days with ≥ 10 positions):
+
+```
+leg   days  avg pos  alpha/yr net  NW t   mkt beta  sharpe  maxDD  random-date p
+long   809     36.4         +7.8%  1.15       1.04    1.01    18%          0.080
+```
+
+Still no significant edge. Across the secondary grid (held/published × 1/5/20 days), every
+Holm-adjusted p is ≥ 0.89. Details, caveats and the amendment log are in
+[docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md).
+
 ## Roadmap
 
 - [x] Hearing transcript ingestion with speaker, committee, held + publish dates

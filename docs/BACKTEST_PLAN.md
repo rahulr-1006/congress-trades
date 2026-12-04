@@ -78,6 +78,82 @@ outcome and still gets reported.
 - **Factor-data lag.** The factor library trails by 1–2 months, so the sample ends at the
   factor coverage date.
 
+## Amendments
+
+**2026-12-04: data cleaning and a minimum-positions rule.** Both were added after seeing
+the first baseline run on dev. No LLM run had happened yet, and the holdout was not touched.
+
+1. **Mention-index false positives.** The baseline's most-mentioned "companies" included:
+   - The Joint Corp ("joint hearing")
+   - Public Policy Holding ("public policy")
+   - Waters ("Waters of the United States")
+   - Cato Institute
+   - Celsius (the crypto lender)
+   - and others
+
+   These are matching errors, not signal, and they added illiquid small caps to the
+   portfolio. Fixed in `market/tickers.py`, which cut baseline events from 2,044 to 1,589.
+2. **`--min-positions 10`.** Some 2022–23 hearings were published as late as 2025–26, which
+   left long stretches where the long leg held 1–6 stocks. One stock (MGN) caused a −34%
+   portfolio day, and the leg's max drawdown was 63% at a market beta near 1. Days with
+   fewer than 10 open positions in a leg are now dropped.
+   - Applies to the primary spec and to the grid.
+   - Results with `--min-positions 1` are reported alongside, so the effect of the rule is
+     visible.
+
 ## Results log
 
 _Append dated entries here: spec, sample, alpha, t, placebo p._
+
+### 2026-12-04: `mention_baseline`, dev split (secondary test, not the primary)
+
+**Sample:**
+- 625 hearings: 300 from 2022 and 325 from 2023, market committees only, from GovInfo.
+- 1,582 events, one long per hearing × mentioned company.
+- Benchmark SPY; factor data through 2026-09-30.
+- 0% of events lost to missing prices. This does **not** mean there is no survivorship bias:
+  delisted companies never enter the ticker universe, so they are missing before the
+  price step.
+
+**Calendar-time, `published`, 20-day hold, 10 bps/side:**
+
+| Setting | Days | Avg pos | α/yr gross | α/yr net | NW t | Mkt β | Sharpe | Max DD | Random-date p |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ≥ 10 positions/day | 809 | 36.4 | +10.4% | +7.8% | 1.15 | 1.04 | 1.01 | 18% | 0.080 |
+| ≥ 1 position/day | 1092 | 28.1 | +2.2% | −0.5% | −0.04 | 1.10 | 0.46 | 43% | 0.672 |
+
+**Secondary grid** (≥ 10 positions, net): 6 tests over held/published × 1/5/20 days.
+- Net alphas range from −41%/yr to +9%/yr.
+- Every Holm-adjusted p is ≥ 0.89.
+- The 1-day cells have only 37–58 qualifying days, so they are too thin to read.
+
+**Event table, `published`:**
+
+| Horizon | Mean CAR | t clustered |
+| --- | --- | --- |
+| 1 day | +0.41% | 2.28 |
+| 5 days | +0.03% | 0.18 |
+| 20 days | +0.66% | 1.45 |
+
+The 1-day number is the only one past 2, and it doesn't survive scrutiny:
+- It is one of 6 event-table cells, with no multiple-testing correction.
+- The event table weights big-news days by their event count.
+- The calendar-time version, which fixes both problems, has too few days at a 1-day hold to
+  confirm it.
+
+**Reading:**
+- Being mentioned in a hearing carries **no significant abnormal return** after Carhart
+  factors and costs.
+- This matches the literature's prior and the README's first 96-event run. This is the bar
+  `llm_v0` must clear.
+- The minimum-positions rule moved the point estimate from −0.5% to +7.8%. Neither is
+  significant, but the rule was chosen after seeing data, so treat the +7.8% as an upper
+  bound rather than an estimate.
+- The random-date p of 0.08 is the closest thing to a signal. It would mean mentioned
+  companies did somewhat better in the weeks after publication than at random dates in the
+  same year. It is not significant, and it is a secondary test.
+
+**Not run yet:**
+- **The primary test** (`llm_v0`) needs `extract` outputs from a GGUF model; none exist in
+  this database yet.
+- **The holdout**: untouched.

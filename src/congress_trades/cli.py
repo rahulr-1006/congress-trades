@@ -252,7 +252,8 @@ def _validate(args, store: Store) -> int:
         print(f"scorer={args.scorer} split={args.split} hearings={len(pool)} "
               + " ".join(f"events[{t}]={len(v)}" for t, v in by_timing.items()) + "\n")
         factors = load_factors(args.db.parent / "factors")
-        print(report.grid_report(by_timing, prices, bench, factors, HORIZONS, args.cost_bps))
+        print(report.grid_report(by_timing, prices, bench, factors, HORIZONS, args.cost_bps,
+                                 args.min_positions))
         return 0
     events = by_timing[args.timing]
     print(f"scorer={args.scorer} timing={args.timing} split={args.split} "
@@ -265,7 +266,7 @@ def _validate(args, store: Store) -> int:
     else:
         factors = load_factors(args.db.parent / "factors")
         print(report.ctp_report(events, prices, bench, factors, args.hold, args.cost_bps,
-                                args.placebo, args.seed))
+                                args.placebo, args.seed, args.min_positions))
     return 0
 
 
@@ -452,6 +453,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--placebo", type=int, default=0, metavar="N",
                    help="Placebo reps for permutation p-values (ctp; 200 is a good default)")
     v.add_argument("--seed", type=int, default=0)
+    v.add_argument("--min-positions", type=int, default=10,
+                   help="Drop portfolio days with fewer open positions per leg (ctp, grid)")
     v.add_argument("--grid", action="store_true",
                    help="Secondary grid: held/published × hold 1/5/20 × legs, Holm-adjusted")
     v.set_defaults(func=_validate)
