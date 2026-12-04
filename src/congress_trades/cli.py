@@ -72,12 +72,22 @@ def _hearings_fetch(args, store: Store) -> int:
     return 1 if errors else 0
 
 
+# Committee skips depend on the run's --committee filter, so they are cached filter results
+# (with the package's committee names) rather than permanent decisions.
+COMMITTEE_SKIP = "committee: "
+
+
+def _wants(committee_names: str, wanted: list[str]) -> bool:
+    """``committee_names`` is lowercased and " | "-joined; an empty ``wanted`` keeps all."""
+    return not wanted or any(w in committee_names for w in wanted)
+
+
 def _backfill_one(store: Store, pid: str, wanted: list[str]) -> str | None:
     """Fetch one package if its committee is wanted. None means filtered out."""
     meta = src.fetch_meta(pid)
     names = " | ".join(name for _, name in meta["committees"]).lower()
-    if wanted and not any(w in names for w in wanted):
-        store.skip_package(pid, f"committee: {names or '?'}")
+    if not _wants(names, wanted):
+        store.skip_package(pid, f"{COMMITTEE_SKIP}{names or '?'}")
         return None
     return _save(store, pid, meta)
 
@@ -90,8 +100,14 @@ def _hearings_backfill(args, store: Store) -> int:
     for pid in pids:
         if saved >= args.limit:
             break
-        if store.has_hearing(pid):
-            continue
+        reason = store.skip_reason(pid)
+        if reason is None and store.has_hearing(pid):
+            continue  # already saved
+        if reason is not None and not (
+            reason.startswith(COMMITTEE_SKIP)
+            and _wants(reason.removeprefix(COMMITTEE_SKIP), wanted)
+        ):
+            continue  # permanent skip, or filtered out again (decided without a request)
         msg = _isolated(store, pid, lambda pid=pid: _backfill_one(store, pid, wanted))
         if msg is None:
             continue

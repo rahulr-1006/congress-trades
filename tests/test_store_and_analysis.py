@@ -54,3 +54,10 @@ def test_migrates_old_database(tmp_path):
     store = Store(db)
     cols = {r["name"] for r in store.conn.execute("PRAGMA table_info(hearings)")}
     assert {"published_on", "committee_id"} <= cols
+
+
+def test_skip_reason_round_trip():
+    store = Store()
+    assert store.skip_reason("P") is None
+    store.skip_package("P", "committee: judiciary")
+    assert store.skip_reason("P") == "committee: judiciary"
