@@ -27,6 +27,10 @@ def event_table(res: StudyResult) -> str:
     return "\n".join(lines)
 
 
+def _share(part: int, whole: int) -> str:
+    return f"{part / whole:.0%}" if whole else "0%"
+
+
 def _leg_series(ct: CTResult, leg: str) -> Mapping[date, float]:
     return {"long": ct.long.returns, "short": ct.short.returns, "long-short": ct.long_short}[leg]
 
@@ -64,7 +68,8 @@ def ctp_report(
         f"calendar-time portfolios: hold={hold}d, Carhart 4-factor, Newey-West lag={hold}, "
         f"cost={cost_bps:g} bps/side",
         f"skipped: {len(net.skipped_no_prices)} no price data (delisted?), "
-        f"{len(net.skipped_out_of_range)} too recent",
+        f"{len(net.skipped_out_of_range)} too recent; "
+        f"{_share(len(net.skipped_no_prices), len(events))} of events lost to survivorship",
         f"factor data ends {max(factors)}; later days are excluded from the regressions.",
         "",
         f"{'leg':<11} {'days':>5} {'avg pos':>7} {'alpha/yr gross':>15} {'alpha/yr net':>13} "
