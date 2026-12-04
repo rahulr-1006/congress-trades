@@ -63,3 +63,28 @@ def test_mentions_skip_people():
     assert idx.find("Thank you, Chairman Rogers.") == {}
     assert idx.find("Rogers said so.", speaker_surnames(["Mr. Rogers"])) == {}
     assert idx.find("Rogers said so.") == {"ROG": "Rogers"}
+
+
+def test_clean_name_drops_leading_the():
+    assert clean_name("The Joint Corp. - Common Stock") == "joint"
+
+
+def test_mentions_skip_generic_phrases_and_stopnames_from_real_hearings():
+    from congress_trades.market.tickers import Listing
+
+    idx = MentionIndex([Listing("JYNT", "The Joint Corp. - Common Stock", "Q"),
+                        Listing("PPHC", "Public Policy Holding Company, Inc.", "Q"),
+                        Listing("CELH", "Celsius Holdings, Inc. - Common Stock", "Q")])
+    text = "The Joint Committee on Public Policy discussed the Celsius bankruptcy."
+    assert idx.find(text) == {}
+
+
+def test_mentions_skip_words_inside_longer_proper_nouns():
+    from congress_trades.market.tickers import Listing
+
+    idx = MentionIndex([Listing("MVST", "Microvast Holdings, Inc. - Common Stock", "Q"),
+                        Listing("GRMN", "Garmin Ltd. Common Stock", "N")])
+    assert idx.find("We heard from Microvast Holdings today.") == {"MVST": "Microvast"}
+    assert idx.find("Executives from Microvast and the Garmin team.").keys() == {"MVST", "GRMN"}
+    assert idx.find("We met Maxine Garmin yesterday.") == {}  # surname after a first name
+    assert idx.find("The Garmin Foundation testified.") == {}  # a different organization
