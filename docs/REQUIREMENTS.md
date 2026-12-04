@@ -10,11 +10,14 @@ companies/sectors) before or as the market reacts.
 | Requirement | Status |
 | --- | --- |
 | Hearing transcripts from GovInfo (`CHRG` collection), keyless, with held + publish dates | ✅ `ingest/hearings.py` |
-| Speaker identity per statement | ✅ |
+| Incremental sync of newly published transcripts (`hearings sync`) | ✅ |
+| Speaker label per statement | ✅ |
+| Speaker → member (bioguide ID, party, state) or witness (title, affiliation), from MODS | ✅ `ingest/people.py` (~91% of statements on a 2023 sample) |
 | Committee, date, chamber | ✅ |
 | Topic tags | ⬜ (planned: LLM task) |
 | Live video/audio (C-SPAN, committee streams) → speech-to-text (whisper.cpp) for when transcripts lag | ⬜ |
-| House PTR trade disclosures (secondary signal / validation) | ✅ `ingest/house_ptr.py` |
+| House PTR filings index (who filed, when) | ✅ `ingest/house_ptr.py` |
+| House PTR transactions (ticker, side, amount, date) | ⬜ e-filed PDFs are RC4-encrypted with glyph-ID fonts: needs a PDF library (`pypdf`) or a custom text-layout parser; ~13% are scanned images |
 
 ## 3. Local LLM inference (llama.cpp)
 | Requirement | Status |
