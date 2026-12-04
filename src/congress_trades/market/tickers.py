@@ -46,7 +46,7 @@ STOPNAMES = {
     # Celsius Holdings), place names, and names that are rarely the company in a hearing.
     "joint", "celsius", "duluth", "employers", "grande", "dana", "cato",
     "waters",  # "Waters of the United States" (WOTUS rule), Rep. Maxine Waters
-    "travelers",
+    "travelers", "megan", "alps", "fermi",  # first name, mountains, Fermilab
 }
 # Multi-word names that are generic phrases in hearing language, plus common first names.
 GENERIC_PHRASES = {

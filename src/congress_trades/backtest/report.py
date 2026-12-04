@@ -61,12 +61,13 @@ def ctp_report(
     cost_bps: float,
     placebo_reps: int = 0,
     seed: int = 0,
+    min_positions: int = 1,
 ) -> str:
-    gross = calendar_time(events, prices, benchmark, hold, 0.0)
-    net = calendar_time(events, prices, benchmark, hold, cost_bps)
+    gross = calendar_time(events, prices, benchmark, hold, 0.0, min_positions)
+    net = calendar_time(events, prices, benchmark, hold, cost_bps, min_positions)
     out = [
         f"calendar-time portfolios: hold={hold}d, Carhart 4-factor, Newey-West lag={hold}, "
-        f"cost={cost_bps:g} bps/side",
+        f"cost={cost_bps:g} bps/side, days need >= {min_positions} positions per leg",
         f"skipped: {len(net.skipped_no_prices)} no price data (delisted?), "
         f"{len(net.skipped_out_of_range)} too recent; "
         f"{_share(len(net.skipped_no_prices), len(events))} of events lost to survivorship",
@@ -93,7 +94,7 @@ def ctp_report(
 
     if placebo_reps:
         out += ["", _placebo_lines(events, prices, benchmark, factors, hold, cost_bps,
-                                   placebo_reps, seed)]
+                                   placebo_reps, seed, min_positions)]
     return "\n".join(out)
 
 
@@ -104,6 +105,7 @@ def grid_report(
     factors: Mapping[date, Factors],
     holds: Sequence[int],
     cost_bps: float,
+    min_positions: int = 1,
 ) -> str:
     """The pre-registered secondary grid: timing × hold × leg, net alpha, Holm-adjusted p.
 
@@ -113,7 +115,7 @@ def grid_report(
     rows = []  # (timing, hold, leg, AlphaResult)
     for timing, events in events_by_timing.items():
         for hold in holds:
-            ct = calendar_time(events, prices, benchmark, hold, cost_bps)
+            ct = calendar_time(events, prices, benchmark, hold, cost_bps, min_positions)
             for leg in LEGS:
                 res = _alpha(ct, leg, factors, hold)
                 if res is not None:
@@ -122,7 +124,7 @@ def grid_report(
         return "grid: no cell had enough days for a regression"
     adjusted = holm([r.fit.p[0] for *_, r in rows])
     out = [f"secondary grid: net of {cost_bps:g} bps/side, Carhart alpha, NW lag = hold, "
-           f"Holm across {len(rows)} tests",
+           f">= {min_positions} positions/day, Holm across {len(rows)} tests",
            "",
            f"{'timing':<10} {'hold':>4} {'leg':<11} {'days':>5} {'alpha/yr':>9} {'t':>6} "
            f"{'p':>6} {'p Holm':>7}"]
@@ -134,11 +136,13 @@ def grid_report(
     return "\n".join(out)
 
 
-def _placebo_lines(events, prices, benchmark, factors, hold, cost_bps, reps, seed) -> str:
+def _placebo_lines(events, prices, benchmark, factors, hold, cost_bps, reps, seed,
+                   min_positions) -> str:
     leg = primary_leg(events)
 
     def stat(evs: list[Event]) -> float | None:
-        res = _alpha(calendar_time(evs, prices, benchmark, hold, cost_bps), leg, factors, hold)
+        ct = calendar_time(evs, prices, benchmark, hold, cost_bps, min_positions)
+        res = _alpha(ct, leg, factors, hold)
         return None if res is None else _signed(leg, res.fit.coef[0])
 
     observed = stat(list(events))

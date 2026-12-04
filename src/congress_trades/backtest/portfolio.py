@@ -17,7 +17,8 @@ Conventions:
 - ``long_short`` is the zero-investment return ``long - short``, on days both legs are open.
 - Costs: ``cost_bps`` per side, charged on the entry day and the exit day. They always hurt
   the strategy: subtracted from long returns, added to the shorted stocks' returns.
-- A day with no open positions in a leg is absent from that leg's series.
+- A day with no open positions in a leg (or fewer than ``min_positions``) is absent from
+  that leg's series.
 """
 
 from __future__ import annotations
@@ -79,7 +80,10 @@ def calendar_time(
     benchmark: PriceSeries,
     hold: int = 20,
     cost_bps: float = 0.0,
+    min_positions: int = 1,
 ) -> CTResult:
+    """``min_positions``: drop days where a leg holds fewer positions than this. A one-stock
+    "portfolio" is a single-name bet whose idiosyncratic moves swamp the regression."""
     cost = cost_bps / 10_000
     sums: dict[int, dict[date, float]] = {1: {}, -1: {}}
     counts: dict[int, dict[date, int]] = {1: {}, -1: {}}
@@ -103,8 +107,8 @@ def calendar_time(
             c[d] = c.get(d, 0) + 1
 
     def leg(direction: int) -> Leg:
-        return Leg({d: sums[direction][d] / n for d, n in counts[direction].items()},
-                   dict(counts[direction]))
+        kept = {d: n for d, n in counts[direction].items() if n >= min_positions}
+        return Leg({d: sums[direction][d] / n for d, n in kept.items()}, kept)
 
     long, short = leg(1), leg(-1)
     ls = {d: long.returns[d] - short.returns[d] for d in long.returns if d in short.returns}

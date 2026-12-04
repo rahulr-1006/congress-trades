@@ -31,6 +31,14 @@ def test_days_without_positions_are_absent():
     assert sorted(res.long.returns) == [DAYS[2], DAYS[3], DAYS[12], DAYS[13]]
 
 
+def test_min_positions_drops_thin_days():
+    # UP alone on day 2, UP + FLAT on days 3-4, FLAT alone on day 5.
+    events = [Event("UP", DAYS[0], 1), Event("FLAT", DAYS[1], 1)]
+    res = calendar_time(events, PX, BENCH, hold=3, min_positions=2)
+    assert sorted(res.long.returns) == [DAYS[3], DAYS[4]]
+    assert set(res.long.positions.values()) == {2}
+
+
 def test_costs_charged_on_entry_and_exit_days():
     res = calendar_time([Event("FLAT", DAYS[0], 1)], PX, BENCH, hold=3, cost_bps=10)
     assert res.long.series() == pytest.approx([-0.001, 0.0, -0.001])
