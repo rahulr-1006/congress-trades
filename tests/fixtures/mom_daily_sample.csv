@@ -1,0 +1,11 @@
+This file was created by using the 202609 CRSP database.  It
+contains a momentum factor, constructed from six value-weight portfolios formed
+
+Missing data are indicated by -99.99 or -999.
+
+,Mom
+20240102,  -1.31
+20240103,   0.42
+20240105,   0.10
+
+Copyright 2026 Eugene F. Fama and Kenneth R. French

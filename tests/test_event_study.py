@@ -2,7 +2,12 @@ from datetime import date, timedelta
 
 import pytest
 
-from congress_trades.backtest.event_study import Event, abnormal_return, run_event_study
+from congress_trades.backtest.event_study import (
+    Event,
+    HorizonStats,
+    abnormal_return,
+    run_event_study,
+)
 
 DAYS = [date(2024, 1, 1) + timedelta(days=i) for i in range(30)]
 BENCH = {d: 100.0 * (1.01**i) for i, d in enumerate(DAYS)}  # +1%/day
@@ -44,3 +49,18 @@ def test_run_event_study_aggregates_and_tracks_skips():
     assert res.horizons[1].hit_rate == 0.5
     assert [e.ticker for e in res.skipped_no_prices] == ["GONE"]
     assert len(res.skipped_out_of_range) == 1
+    assert res.horizons[1].clusters == [DAYS[0], DAYS[3]]
+
+
+def test_clustered_t_matches_iid_when_every_date_is_distinct():
+    # With one event per cluster, the CR1 variance n/(n-1) * sum(d^2) / n^2 equals s^2 / n.
+    s = HorizonStats(1, [0.01, 0.03, 0.02, 0.04, -0.01, 0.01], DAYS[:6])
+    assert s.t_stat_clustered == pytest.approx(s.t_stat)
+
+
+def test_clustered_t_shrinks_when_events_share_dates():
+    rets = [0.01, 0.03, 0.02, 0.04, -0.01, 0.01, 0.02, 0.00]
+    spread = HorizonStats(1, rets, DAYS[:8])
+    clumped = HorizonStats(1, rets, [DAYS[0]] * 4 + [DAYS[1]] * 2 + [DAYS[2]] * 2)
+    assert clumped.t_stat_clustered < spread.t_stat_clustered
+    assert HorizonStats(1, rets, [DAYS[0]] * 8).t_stat_clustered == 0.0  # one cluster: undefined
