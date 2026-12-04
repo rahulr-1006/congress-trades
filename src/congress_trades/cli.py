@@ -228,21 +228,33 @@ def _validate(args, store: Store) -> int:
         print("WARNING: evaluating on the holdout set. Don't tune on what you see here.\n")
     items = [(h, st) for h in pool for st in store.statements(h.package_id)]
     index = _mention_index(store)
-    if args.scorer == "baseline":
-        events = scoring.mention_baseline(items, index, args.timing)
-    else:
-        events = scoring.llm_v0(items, store.outputs(args.model), index, args.timing,
-                                args.sentiment_threshold)
-    if not events:
+    outputs = store.outputs(args.model) if args.scorer == "llm" else {}
+
+    def events_for(timing: str) -> list:
+        if args.scorer == "baseline":
+            return scoring.mention_baseline(items, index, timing)
+        return scoring.llm_v0(items, outputs, index, timing, args.sentiment_threshold)
+
+    timings = ["held", "published"] if args.grid else [args.timing]
+    by_timing = {t: events_for(t) for t in timings}
+    every = [e for evs in by_timing.values() for e in evs]
+    if not every:
         print("No events generated. (LLM scorer needs `extract` outputs for these hearings.)")
         return 1
-    lo = min(e.decision_date for e in events) - timedelta(days=7)
+    lo = min(e.decision_date for e in every) - timedelta(days=7)
     # Enough calendar days to cover the longest holding window in trading days.
     span = max(max(HORIZONS), args.hold) * 7 // 5 + 14
-    hi = min(max(e.decision_date for e in events) + timedelta(days=span), date.today())
+    hi = min(max(e.decision_date for e in every) + timedelta(days=span), date.today())
     bench = load_prices(store, args.benchmark, lo, hi)
-    prices = {t: load_prices(store, t, lo, hi) for t in sorted({e.ticker for e in events})}
+    prices = {t: load_prices(store, t, lo, hi) for t in sorted({e.ticker for e in every})}
 
+    if args.grid:
+        print(f"scorer={args.scorer} split={args.split} hearings={len(pool)} "
+              + " ".join(f"events[{t}]={len(v)}" for t, v in by_timing.items()) + "\n")
+        factors = load_factors(args.db.parent / "factors")
+        print(report.grid_report(by_timing, prices, bench, factors, HORIZONS, args.cost_bps))
+        return 0
+    events = by_timing[args.timing]
     print(f"scorer={args.scorer} timing={args.timing} split={args.split} "
           f"hearings={len(pool)} events={len(events)} benchmark={args.benchmark}\n")
     if args.method == "event":
@@ -440,6 +452,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--placebo", type=int, default=0, metavar="N",
                    help="Placebo reps for permutation p-values (ctp; 200 is a good default)")
     v.add_argument("--seed", type=int, default=0)
+    v.add_argument("--grid", action="store_true",
+                   help="Secondary grid: held/published × hold 1/5/20 × legs, Holm-adjusted")
     v.set_defaults(func=_validate)
 
     dp = sub.add_parser("distill", help="Teacher labeling + student fine-tuning").add_subparsers(

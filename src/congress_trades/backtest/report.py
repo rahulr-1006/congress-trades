@@ -11,6 +11,7 @@ from . import metrics
 from .event_study import HORIZONS, Event, StudyResult
 from .placebo import random_dates, run_placebo, shuffle_directions
 from .portfolio import AlphaResult, CTResult, calendar_time, factor_alpha
+from .stats import holm
 
 LEGS = ("long", "short", "long-short")
 
@@ -88,6 +89,43 @@ def ctp_report(
     if placebo_reps:
         out += ["", _placebo_lines(events, prices, benchmark, factors, hold, cost_bps,
                                    placebo_reps, seed)]
+    return "\n".join(out)
+
+
+def grid_report(
+    events_by_timing: Mapping[str, Sequence[Event]],
+    prices: Mapping[str, PriceSeries],
+    benchmark: PriceSeries,
+    factors: Mapping[date, Factors],
+    holds: Sequence[int],
+    cost_bps: float,
+) -> str:
+    """The pre-registered secondary grid: timing × hold × leg, net alpha, Holm-adjusted p.
+
+    Each cell is one hypothesis test, so raw p-values overstate significance across the
+    grid; the Holm column is the one to read.
+    """
+    rows = []  # (timing, hold, leg, AlphaResult)
+    for timing, events in events_by_timing.items():
+        for hold in holds:
+            ct = calendar_time(events, prices, benchmark, hold, cost_bps)
+            for leg in LEGS:
+                res = _alpha(ct, leg, factors, hold)
+                if res is not None:
+                    rows.append((timing, hold, leg, res))
+    if not rows:
+        return "grid: no cell had enough days for a regression"
+    adjusted = holm([r.fit.p[0] for *_, r in rows])
+    out = [f"secondary grid: net of {cost_bps:g} bps/side, Carhart alpha, NW lag = hold, "
+           f"Holm across {len(rows)} tests",
+           "",
+           f"{'timing':<10} {'hold':>4} {'leg':<11} {'days':>5} {'alpha/yr':>9} {'t':>6} "
+           f"{'p':>6} {'p Holm':>7}"]
+    for (timing, hold, leg, res), p_holm in zip(rows, adjusted, strict=True):
+        out.append(f"{timing:<10} {hold:>4} {leg:<11} {res.days:>5} {res.alpha_annual:>8.1%} "
+                   f"{res.alpha_t:>6.2f} {res.fit.p[0]:>6.3f} {p_holm:>7.3f}")
+    out.append("short leg = shorted stocks' own returns: NEGATIVE alpha means the shorts "
+               "worked.")
     return "\n".join(out)
 
 

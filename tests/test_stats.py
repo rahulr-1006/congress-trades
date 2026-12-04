@@ -3,7 +3,14 @@ import random
 
 import pytest
 
-from congress_trades.backtest.stats import ols
+from congress_trades.backtest.stats import holm, ols
+
+
+def test_holm_matches_hand_computed_step_down():
+    # sorted: 0.01*4=0.04, 0.02*3=0.06, 0.03*2=0.06, 0.5*1=0.5 (monotone), input order kept
+    assert holm([0.03, 0.01, 0.5, 0.02]) == pytest.approx([0.06, 0.04, 0.5, 0.06])
+    assert holm([0.9, 0.8]) == pytest.approx([1.0, 1.0])  # capped at 1, kept monotone
+    assert holm([]) == []
 
 
 def test_recovers_exact_coefficients_without_noise():

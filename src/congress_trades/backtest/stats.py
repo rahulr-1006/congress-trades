@@ -35,6 +35,22 @@ class Fit:
         return [math.erfc(abs(t) / math.sqrt(2)) for t in self.t]
 
 
+def holm(pvals: Sequence[float]) -> list[float]:
+    """Holm-Bonferroni adjusted p-values, returned in the input order.
+
+    Controls the family-wise error rate across a grid of tests (horizons × timings × legs),
+    without assuming independence. Uniformly more powerful than plain Bonferroni.
+    """
+    m = len(pvals)
+    order = sorted(range(m), key=lambda i: pvals[i])
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * pvals[i]))  # monotone step-down
+        adjusted[i] = running
+    return adjusted
+
+
 def _invert(a: Matrix) -> Matrix:
     """Gauss-Jordan inverse with partial pivoting."""
     k = len(a)
