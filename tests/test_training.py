@@ -62,3 +62,18 @@ def test_agreement_metrics():
     assert s["n"] == 2 and s["valid_json"] == 0.5
     assert s["ticker_precision"] == 0.5 and s["ticker_recall"] == 1.0
     assert s["stance_acc"] == 0.5 and s["signal_f1"] == 1.0
+
+
+def test_timing_summary_splits_prefill_decode_other():
+    from congress_trades.llm.engine import CallTiming
+    from congress_trades.training.evaluate import timing_summary
+
+    a = Agreement()
+    assert "decode_tok_s" not in a.summary()  # no timings -> no fake zeros
+    # 100 ms total = 20 prefill + 60 decode + 20 other (sampling/grammar)
+    a.timings += [CallTiming(100, 20, 60, 200, 30), CallTiming(300, 40, 180, 400, 90)]
+    s = timing_summary(a.timings)
+    assert s["prefill_tok_s"] == 600 / 60 * 1000
+    assert s["decode_tok_s"] == 120 / 240 * 1000
+    assert s["other_ms_per_tok"] == (20 + 80) / 120
+    assert a.summary()["decode_tok_s"] == s["decode_tok_s"]
