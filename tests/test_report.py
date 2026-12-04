@@ -2,7 +2,7 @@ import random
 from datetime import date, timedelta
 
 from congress_trades.backtest.event_study import Event, run_event_study
-from congress_trades.backtest.report import ctp_report, event_table, primary_leg
+from congress_trades.backtest.report import ctp_report, event_table, grid_report, primary_leg
 from congress_trades.market.factors import Factors
 
 DAYS = [date(2024, 1, 1) + timedelta(days=i) for i in range(160)]
@@ -39,6 +39,22 @@ def test_ctp_report_runs_end_to_end_with_placebos():
     for needle in ("long ", "short ", "long-short", "random-date", "direction-shuffle"):
         assert needle in text
     assert "too few days" not in text
+
+
+def test_grid_report_has_one_holm_row_per_timing_hold_leg():
+    events, prices, bench, factors = _world()
+    late = [Event(e.ticker, e.decision_date + timedelta(days=3), e.direction) for e in events]
+    text = grid_report({"held": events, "published": late}, prices, bench, factors,
+                       holds=(5, 20), cost_bps=10)
+    rows = [ln.split() for ln in text.splitlines() if ln.startswith(("held", "published"))]
+    # 2 timings × 2 holds × 3 legs, except long-short at hold 5: events alternate direction
+    # every 6 days, so 5-day long and short windows rarely overlap (< 30 days) and the
+    # cell is dropped rather than fitted on too little data.
+    assert {(r[0], r[1], r[2]) for r in rows if r[2] == "long-short"} == {
+        ("held", "20", "long-short"), ("published", "20", "long-short")}
+    assert len(rows) == 10
+    assert "Holm across 10 tests" in text
+    assert all(float(r[-1]) >= float(r[-2]) for r in rows)  # Holm p >= raw p
 
 
 def test_event_table_has_clustered_column():
