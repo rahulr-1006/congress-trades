@@ -33,6 +33,9 @@ class Event:
 class HorizonStats:
     horizon: int
     returns: list[float] = field(default_factory=list)
+    # Decision date per return, parallel to ``returns``. Events sharing a date share one
+    # market shock, so they are not independent observations.
+    clusters: list[date] = field(default_factory=list)
 
     @property
     def n(self) -> int:
@@ -48,6 +51,21 @@ class HorizonStats:
             return 0.0
         var = sum((r - self.mean) ** 2 for r in self.returns) / (self.n - 1)
         return 0.0 if var == 0 else self.mean / math.sqrt(var / self.n)
+
+    @property
+    def t_stat_clustered(self) -> float:
+        """t-stat of the mean with a cluster-robust SE, clustered by decision date."""
+        if len(self.clusters) != self.n or self.n < 2:
+            return 0.0
+        mean = self.mean
+        sums: dict[date, float] = {}
+        for r, c in zip(self.returns, self.clusters, strict=True):
+            sums[c] = sums.get(c, 0.0) + (r - mean)
+        g = len(sums)
+        if g < 2:
+            return 0.0
+        var = g / (g - 1) * sum(s * s for s in sums.values()) / self.n**2
+        return 0.0 if var == 0 else mean / math.sqrt(var)
 
     @property
     def hit_rate(self) -> float:
@@ -91,6 +109,7 @@ def run_event_study(
             r = abnormal_return(px, benchmark, ev.decision_date, h, ev.direction)
             if r is not None:
                 result.horizons[h].returns.append(r)
+                result.horizons[h].clusters.append(ev.decision_date)
                 any_ok = True
         if not any_ok:
             result.skipped_out_of_range.append(ev)

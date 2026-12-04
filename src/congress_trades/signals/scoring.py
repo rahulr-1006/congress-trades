@@ -6,7 +6,9 @@ Two scorers so the LLM always has something to beat:
   talked about in Congress" effect with no language understanding at all.
 - ``llm_v0``: tickers must appear in both the LLM's entity output *and* the deterministic
   mention pre-filter (this drops hallucinated tickers). Direction comes from the signal task
-  (positive/negative), falling back to sentiment when |score| >= threshold.
+  (positive/negative), falling back to sentiment when |score| >= threshold. Statements are
+  netted to one event per (hearing, ticker), so a company discussed ten times in one hearing
+  doesn't count as ten independent signals.
 """
 
 from __future__ import annotations
@@ -67,7 +69,8 @@ def llm_v0(
 ) -> list[Event]:
     items = list(items)
     names = _surnames_by_hearing(items)
-    events = []
+    # (hearing, ticker) -> [net direction, decision date, source of first statement]
+    net: dict[tuple[str, str], list] = {}
     for h, st in items:
         out = outputs.get((st.package_id, st.seq))
         d = decision_date(h, timing)
@@ -80,5 +83,9 @@ def llm_v0(
             continue
         llm_tickers = {t.upper() for t in out.get("entities", {}).get("tickers", [])}
         grounded = llm_tickers & set(index.find(st.text, names[h.package_id]))
-        events += [Event(t, d, direction, f"{h.package_id}#{st.seq}") for t in sorted(grounded)]
-    return events
+        for t in sorted(grounded):
+            entry = net.setdefault((h.package_id, t), [0, d, f"{h.package_id}#{st.seq}"])
+            entry[0] += direction
+    # Ties (equal bullish and bearish statements) carry no direction, so they are dropped.
+    return [Event(t, d, 1 if total > 0 else -1, src)
+            for (_, t), (total, d, src) in net.items() if total != 0]

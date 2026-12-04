@@ -36,6 +36,21 @@ def test_llm_v0_drops_hallucinated_tickers():
     assert [(e.ticker, e.direction) for e in ev] == [("NVDA", -1)]
 
 
+def test_llm_v0_nets_statements_to_one_event_per_hearing_ticker():
+    st2 = Statement("CHRG-1", 4, "Mr. Y", "Nvidia is in trouble. Intel is fine.")
+    st3 = Statement("CHRG-1", 5, "Mr. Z", "Nvidia faces new export rules.")
+    pos = {"signal": {"policy_signal": True, "direction": "positive"}}
+    neg = {"signal": {"policy_signal": True, "direction": "negative"}}
+    outputs = {
+        ("CHRG-1", 3): {"entities": {"tickers": ["NVDA", "INTC"]}, **pos},
+        ("CHRG-1", 4): {"entities": {"tickers": ["NVDA", "INTC"]}, **neg},
+        ("CHRG-1", 5): {"entities": {"tickers": ["NVDA"]}, **neg},
+    }
+    ev = llm_v0([(H, ST), (H, st2), (H, st3)], outputs, IDX, "held")
+    # NVDA: +1 -1 -1 nets to short. INTC: +1 -1 is a tie and is dropped.
+    assert [(e.ticker, e.direction, e.source) for e in ev] == [("NVDA", -1, "CHRG-1#3")]
+
+
 def test_split_by_model_cutoff():
     old = H
     new = Hearing("CHRG-2", "t", "c", "HOUSE", 118, date(2024, 3, 1))

@@ -116,12 +116,30 @@ consumer GPU. No internet needed after the model is downloaded.
 ## Validation
 
 ```bash
-congress-trades validate --scorer baseline --timing published --split dev
+congress-trades validate --scorer baseline --timing published --split dev --placebo 200
 congress-trades validate --scorer llm      --timing published --split dev --model <file>.gguf
+congress-trades validate --scorer baseline --method event   # per-event CAR table
 ```
 
-Each signal becomes an event; the event study measures the stock's return minus SPY's, signed
-by the signal's direction, from the first close *after* the decision date.
+The primary test (`--method ctp`, the default) uses the method from the congressional-trading
+literature (Ziobrowski et al.; Eggers & Hainmueller; Belmont et al.): **calendar-time
+portfolios**.
+
+1. Each signal is held for `--hold` trading days (default 20), entered at the first close
+   *after* the decision date.
+2. Each day's long and short legs are the equal-weighted return of every open position.
+3. Each leg is regressed on the Carhart 4 factors (Ken French Data Library). The intercept
+   is the alpha, with Newey-West SEs.
+4. Costs are `--cost-bps` per side (default 10), and both gross and net alpha are shown.
+5. `--placebo N` adds permutation p-values:
+   - *random-date*: is it the timing, or just the tickers?
+   - *direction-shuffle*: does the LLM's stance add anything beyond which companies it
+     picked?
+
+The pre-registered primary hypothesis is in [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md).
+
+`--method event` gives the per-event view: the stock's return minus SPY's, signed by
+direction, at 1/5/20 days. It shows both an iid t-stat and one clustered by decision date.
 
 Design choices that keep the numbers honest:
 
@@ -135,6 +153,8 @@ Design choices that keep the numbers honest:
 - **Baselines first.** `baseline` goes long every mentioned company. The LLM has to beat it.
 - **Grounding.** LLM tickers only count if the deterministic pre-filter also found that
   company in the statement, which drops hallucinated tickers.
+- **One event per hearing × company.** The LLM's statement-level directions are netted, so a
+  company discussed ten times in one hearing is one signal, not ten.
 - **Survivorship is reported.** Delisted companies have no prices; the report says how many
   events were skipped.
 

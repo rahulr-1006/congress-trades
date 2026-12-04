@@ -14,11 +14,12 @@ from http.client import HTTPException
 from pathlib import Path
 
 from .analysis import most_active
-from .backtest import splits
+from .backtest import report, splits
 from .backtest.event_study import HORIZONS, run_event_study
 from .ingest import hearings as src
 from .ingest import house_ptr
 from .market import tickers as tk
+from .market.factors import load_factors
 from .market.loader import load_prices
 from .signals import scoring
 from .store import Store
@@ -236,19 +237,23 @@ def _validate(args, store: Store) -> int:
         print("No events generated. (LLM scorer needs `extract` outputs for these hearings.)")
         return 1
     lo = min(e.decision_date for e in events) - timedelta(days=7)
-    hi = min(max(e.decision_date for e in events) + timedelta(days=45), date.today())
+    # Enough calendar days to cover the longest holding window in trading days.
+    span = max(max(HORIZONS), args.hold) * 7 // 5 + 14
+    hi = min(max(e.decision_date for e in events) + timedelta(days=span), date.today())
     bench = load_prices(store, args.benchmark, lo, hi)
     prices = {t: load_prices(store, t, lo, hi) for t in sorted({e.ticker for e in events})}
-    res = run_event_study(events, prices, bench)
 
     print(f"scorer={args.scorer} timing={args.timing} split={args.split} "
-          f"hearings={len(pool)} events={len(events)} benchmark={args.benchmark}")
-    print(f"skipped: {len(res.skipped_no_prices)} no price data (delisted?), "
-          f"{len(res.skipped_out_of_range)} too recent\n")
-    print(f"{'horizon':>8} {'n':>5} {'mean CAR':>10} {'t-stat':>8} {'hit rate':>9}")
-    for h in HORIZONS:
-        s = res.horizons[h]
-        print(f"{h:>6}d {s.n:>6} {s.mean * 100:>9.2f}% {s.t_stat:>8.2f} {s.hit_rate:>8.1%}")
+          f"hearings={len(pool)} events={len(events)} benchmark={args.benchmark}\n")
+    if args.method == "event":
+        res = run_event_study(events, prices, bench)
+        print(f"skipped: {len(res.skipped_no_prices)} no price data (delisted?), "
+              f"{len(res.skipped_out_of_range)} too recent\n")
+        print(report.event_table(res))
+    else:
+        factors = load_factors(args.db.parent / "factors")
+        print(report.ctp_report(events, prices, bench, factors, args.hold, args.cost_bps,
+                                args.placebo, args.seed))
     return 0
 
 
@@ -427,6 +432,14 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--model", default=None, help="Filter LLM outputs to this model file name")
     v.add_argument("--benchmark", default="SPY")
     v.add_argument("--sentiment-threshold", type=float, default=0.5)
+    v.add_argument("--method", choices=["ctp", "event"], default="ctp",
+                   help="ctp = calendar-time portfolio + 4-factor alpha (primary); "
+                        "event = per-event CAR table")
+    v.add_argument("--hold", type=int, default=20, help="Holding period in trading days (ctp)")
+    v.add_argument("--cost-bps", type=float, default=10.0, help="Cost per side, bps (ctp)")
+    v.add_argument("--placebo", type=int, default=0, metavar="N",
+                   help="Placebo reps for permutation p-values (ctp; 200 is a good default)")
+    v.add_argument("--seed", type=int, default=0)
     v.set_defaults(func=_validate)
 
     dp = sub.add_parser("distill", help="Teacher labeling + student fine-tuning").add_subparsers(
