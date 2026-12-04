@@ -18,6 +18,7 @@ from .backtest import report, splits
 from .backtest.event_study import HORIZONS, run_event_study
 from .ingest import hearings as src
 from .ingest import house_ptr
+from .ingest.people import resolve_speakers
 from .market import tickers as tk
 from .market.factors import load_factors
 from .market.loader import load_prices
@@ -38,11 +39,13 @@ FETCH_ERRORS = (OSError, HTTPException, ET.ParseError, ValueError)
 
 
 def _save(store: Store, pid: str, meta: dict | None = None) -> str:
+    meta = meta or src.fetch_meta(pid)
     hearing, statements, raw = src.fetch_hearing(pid, meta)
     if not statements:
         store.skip_package(pid, "no transcript text")
         return f"skip  {pid} (no transcript text)"
     store.save_hearing(hearing, statements, raw)
+    store.save_participants(pid, meta["participants"])
     return (f"saved {pid}  held {hearing.held_on}  published {hearing.published_on}  "
             f"{len(statements):>4} stmts  {hearing.committee}: {hearing.title[:50]}")
 
@@ -95,11 +98,39 @@ def _backfill_one(store: Store, pid: str, wanted: list[str]) -> str | None:
 
 def _hearings_backfill(args, store: Store) -> int:
     wanted = [c.lower() for c in args.committee]
-    pids = src.list_packages(args.year)
-    print(f"{args.year}: {len(pids)} hearing packages on GovInfo")
+    saved = errors = 0
+    for year in args.year:
+        try:
+            pids = src.list_packages(year)
+        except FETCH_ERRORS as e:
+            print(f"error {year} sitemap: {e}")
+            errors += 1
+            continue
+        print(f"{year}: {len(pids)} hearing packages on GovInfo")
+        s, e = _backfill_year(store, pids, wanted, args.limit and args.limit - saved)
+        saved, errors = saved + s, errors + e
+        if args.limit and saved >= args.limit:
+            break
+    print(f"Saved {saved} hearings, {errors} errors.")
+    return 1 if errors else 0
+
+
+def _hearings_sync(args, store: Store) -> int:
+    # A transcript is filed under the year the hearing was *held* but usually published months
+    # (sometimes years) later, so new ones keep appearing in older sitemaps. Stored and
+    # skipped packages cost no requests, so rescanning recent years is cheap.
+    this_year = date.today().year
+    args.year = list(range(this_year - args.years_back, this_year + 1))
+    args.limit = None
+    return _hearings_backfill(args, store)
+
+
+def _backfill_year(
+    store: Store, pids: list[str], wanted: list[str], limit: int | None
+) -> tuple[int, int]:
     saved = errors = 0
     for pid in pids:
-        if saved >= args.limit:
+        if limit is not None and saved >= limit:
             break
         reason = store.skip_reason(pid)
         if reason is None and store.has_hearing(pid):
@@ -115,8 +146,41 @@ def _hearings_backfill(args, store: Store) -> int:
         saved += msg.startswith("saved")
         errors += msg.startswith("error")
         print(msg)
-    print(f"Saved {saved} hearings, {errors} errors.")
+    return saved, errors
+
+
+def _enrich_one(store: Store, pid: str) -> str:
+    people = src.fetch_meta(pid)["participants"]
+    store.save_participants(pid, people)
+    speakers = {st.speaker for st in store.statements(pid)}
+    resolved = resolve_speakers(speakers, people)
+    return (f"enrich {pid}  {len(people):>3} people  "
+            f"{len(resolved)}/{len(speakers)} speakers identified")
+
+
+def _hearings_enrich(args, store: Store) -> int:
+    pids = args.package_ids or store.hearings_without_participants()
+    print(f"{len(pids)} hearings to enrich")
+    errors = 0
+    for pid in pids:
+        msg = _isolated(store, pid, lambda pid=pid: _enrich_one(store, pid))
+        errors += msg.startswith("error")
+        print(msg)
     return 1 if errors else 0
+
+
+def _hearings_speakers(args, store: Store) -> int:
+    people = store.participants(args.package_id)
+    counts: dict[str, int] = {}
+    for st in store.statements(args.package_id):
+        counts[st.speaker] = counts.get(st.speaker, 0) + 1
+    resolved = resolve_speakers(counts, people)
+    for speaker, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        p = resolved.get(speaker)
+        who = (f"{p.role:<7} {p.name}  {p.party}-{p.state}".rstrip(" -") if p and p.role == "member"
+               else f"{p.role:<7} {p.name}  {p.description[:50]}" if p else "?")
+        print(f"{n:>4}  {speaker:<26} {who}")
+    return 0
 
 
 def _hearings_list(args, store: Store) -> int:
@@ -403,12 +467,23 @@ def build_parser() -> argparse.ArgumentParser:
     f = hp.add_parser("fetch", help="Download specific hearings by GovInfo package ID")
     f.add_argument("package_ids", nargs="+")
     f.set_defaults(func=_hearings_fetch)
-    b = hp.add_parser("backfill", help="Bulk-download a year of hearings from market committees")
-    b.add_argument("--year", type=int, required=True)
-    b.add_argument("--committee", nargs="*", default=MARKET_COMMITTEES,
-                   help="Substring filters on committee name (empty = all committees)")
+    committee_help = "Substring filters on committee name (empty = all committees)"
+    b = hp.add_parser("backfill", help="Bulk-download years of hearings from market committees")
+    b.add_argument("--year", type=int, nargs="+", required=True)
+    b.add_argument("--committee", nargs="*", default=MARKET_COMMITTEES, help=committee_help)
     b.add_argument("--limit", type=int, default=25)
     b.set_defaults(func=_hearings_backfill)
+    sy = hp.add_parser("sync", help="Fetch every newly published hearing from recent years")
+    sy.add_argument("--years-back", type=int, default=2,
+                    help="Also rescan this many prior years (default: %(default)s)")
+    sy.add_argument("--committee", nargs="*", default=MARKET_COMMITTEES, help=committee_help)
+    sy.set_defaults(func=_hearings_sync)
+    en = hp.add_parser("enrich", help="Add members/witnesses to stored hearings that lack them")
+    en.add_argument("package_ids", nargs="*", help="Default: every hearing without participants")
+    en.set_defaults(func=_hearings_enrich)
+    spk = hp.add_parser("speakers", help="Who each speaker in a hearing is")
+    spk.add_argument("package_id")
+    spk.set_defaults(func=_hearings_speakers)
     hp.add_parser("list", help="List stored hearings").set_defaults(func=_hearings_list)
 
     tp = sub.add_parser("tickers", help="US-listed ticker universe").add_subparsers(

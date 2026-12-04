@@ -17,6 +17,7 @@ from datetime import date
 
 from .. import http
 from ..models import Hearing, Statement
+from .people import parse_participants
 
 SITEMAP_URL = "https://www.govinfo.gov/sitemap/CHRG_{year}_sitemap.xml"
 CONTENT_URL = "https://www.govinfo.gov/content/pkg/{pid}/html/{pid}.htm"
@@ -63,6 +64,7 @@ def parse_mods(xml_bytes: bytes) -> dict:
         "chamber": first(".//m:extension/m:chamber"),
         "congress": first(".//m:extension/m:congress"),
         "committees": committees,
+        "participants": parse_participants(root),
     }
 
 

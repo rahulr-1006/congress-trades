@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .ingest.people import Participant
 from .market.prices import PriceSeries
 from .market.tickers import Listing
 from .models import Filing, Hearing, Statement
@@ -65,6 +66,18 @@ CREATE TABLE IF NOT EXISTS price_coverage (
     symbol TEXT PRIMARY KEY,
     start  TEXT NOT NULL,
     end    TEXT NOT NULL
+);
+-- Members and witnesses listed in each hearing's MODS record.
+CREATE TABLE IF NOT EXISTS participants (
+    package_id  TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    bioguide_id TEXT NOT NULL,
+    party       TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    chamber     TEXT NOT NULL,
+    description TEXT NOT NULL,
+    PRIMARY KEY (package_id, role, name)
 );
 CREATE TABLE IF NOT EXISTS filings (
     doc_id         TEXT PRIMARY KEY,
@@ -156,6 +169,29 @@ class Store:
             (package_id, min_chars),
         )
         return [Statement(r["package_id"], r["seq"], r["speaker"], r["text"]) for r in rows]
+
+    # --- participants ---------------------------------------------------
+    def save_participants(self, package_id: str, people: Iterable[Participant]) -> None:
+        """Replace the hearing's participant list (MODS is the whole truth, not a delta)."""
+        with self.conn:
+            self.conn.execute("DELETE FROM participants WHERE package_id = ?", (package_id,))
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO participants VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(package_id, p.name, p.role, p.bioguide_id, p.party, p.state, p.chamber,
+                  p.description) for p in people],
+            )
+
+    def participants(self, package_id: str) -> list[Participant]:
+        rows = self.conn.execute(
+            "SELECT * FROM participants WHERE package_id = ? ORDER BY role, name", (package_id,))
+        return [Participant(r["name"], r["role"], r["bioguide_id"], r["party"], r["state"],
+                            r["chamber"], r["description"]) for r in rows]
+
+    def hearings_without_participants(self) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT package_id FROM hearings WHERE package_id NOT IN "
+            "(SELECT DISTINCT package_id FROM participants) ORDER BY package_id")
+        return [r["package_id"] for r in rows]
 
     # --- model outputs --------------------------------------------------
     def log_output(
