@@ -56,3 +56,31 @@ def test_404_is_permanent_but_transient_errors_retry(govinfo):
     backfill(store)
     assert store.has_hearing("CHRG-gone")  # recorded skip: never fetched again
     assert not store.has_hearing("CHRG-flaky")  # not recorded: next run retries it
+
+
+def test_committee_skips_are_reconsidered_under_a_new_filter(govinfo, monkeypatch):
+    store = Store()
+    backfill(store)
+    assert store.skip_reason("CHRG-judiciary") == "committee: judiciary"
+
+    # Same filter again: the cached committee names decide, with no MODS request.
+    calls = []
+    real = cli.src.fetch_meta
+    monkeypatch.setattr(cli.src, "fetch_meta", lambda pid: calls.append(pid) or real(pid))
+    backfill(store)
+    assert "CHRG-judiciary" not in calls
+
+    # A wider filter picks it up, and saving it clears the stale skip.
+    backfill(store, committee=("Judiciary",))
+    assert store.hearing("CHRG-judiciary") is not None
+    assert store.skip_reason("CHRG-judiciary") is None
+
+
+def test_permanent_skips_stay_skipped_under_any_filter(govinfo, monkeypatch):
+    store = Store()
+    store.skip_package("CHRG-ok", "no transcript text")
+    calls = []
+    real = cli.src.fetch_meta
+    monkeypatch.setattr(cli.src, "fetch_meta", lambda pid: calls.append(pid) or real(pid))
+    backfill(store, committee=())  # empty filter = every committee
+    assert "CHRG-ok" not in calls

@@ -110,6 +110,11 @@ class Store:
                 return True
         return False
 
+    def skip_reason(self, package_id: str) -> str | None:
+        r = self.conn.execute("SELECT reason FROM skipped_packages WHERE package_id = ?",
+                              (package_id,)).fetchone()
+        return r["reason"] if r else None
+
     def skip_package(self, package_id: str, reason: str) -> None:
         with self.conn:
             self.conn.execute("INSERT OR REPLACE INTO skipped_packages VALUES (?, ?)",
@@ -117,6 +122,9 @@ class Store:
 
     def save_hearing(self, h: Hearing, statements: Iterable[Statement], raw_text: str) -> None:
         with self.conn:
+            # A package skipped by an earlier, narrower run is no longer skipped once saved.
+            self.conn.execute("DELETE FROM skipped_packages WHERE package_id = ?",
+                              (h.package_id,))
             self.conn.execute(
                 "INSERT OR REPLACE INTO hearings (package_id, title, committee, chamber, "
                 "congress, held_on, raw_text, published_on, committee_id) "
