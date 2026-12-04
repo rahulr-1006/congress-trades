@@ -13,5 +13,17 @@
             <name type="authority-standard">Committee on Energy and Commerce</name>
             <name type="authority-short">Energy and Commerce</name>
         </congCommittee>
+        <congMember bioGuideId="B001257" chamber="H" congress="118" party="R" role="COMMMEMBER" state="FL">
+            <name type="parsed">GUS M. BILIRAKIS of Florida</name>
+            <name type="authority-fnf">Gus M. Bilirakis</name>
+            <name type="authority-lnf">Bilirakis, Gus M.</name>
+        </congMember>
+        <congMember bioGuideId="S001145" chamber="H" congress="118" party="D" role="COMMMEMBER" state="IL">
+            <name type="parsed">JANICE D. SCHAKOWSKY of Illinois</name>
+            <name type="authority-fnf">Janice D. Schakowsky</name>
+            <name type="authority-lnf">Schakowsky, Janice D.</name>
+        </congMember>
+        <witness>Smith, Dr. Jane Q., Ph.D., Professor of Economics, Massachusetts Institute of Technology</witness>
+        <witness>Christopher Walker, Chief Executive Officer, Micron Technology, Inc.</witness>
     </extension>
 </mods>
