@@ -8,24 +8,21 @@ Periodic Transaction Reports: the STOCK Act filings that list individual trades.
 from __future__ import annotations
 
 import io
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterator
 from datetime import datetime
 
+from .. import http
 from ..models import Filing
 
 INDEX_URL = "https://disclosures-clerk.house.gov/public_disc/financial-pdfs/{year}FD.zip"
 PTR_FILING_TYPE = "P"
-USER_AGENT = "congress-trades/0.1 (+https://github.com/rahulr-1006/congress-trades)"
 
 
 def download_index(year: int, timeout: float = 30.0) -> bytes:
     """Download the raw XML disclosure index for ``year``."""
-    req = urllib.request.Request(INDEX_URL.format(year=year), headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = resp.read()
+    payload = http.get(INDEX_URL.format(year=year), timeout=timeout)
     with zipfile.ZipFile(io.BytesIO(payload)) as zf:
         xml_name = next(n for n in zf.namelist() if n.lower().endswith(".xml"))
         return zf.read(xml_name)
