@@ -163,6 +163,11 @@ class Store:
     def hearing(self, package_id: str) -> Hearing | None:
         return next((h for h in self.hearings() if h.package_id == package_id), None)
 
+    def raw_text(self, package_id: str) -> str | None:
+        r = self.conn.execute("SELECT raw_text FROM hearings WHERE package_id = ?",
+                              (package_id,)).fetchone()
+        return r["raw_text"] if r else None
+
     def statements(self, package_id: str, min_chars: int = 0) -> list[Statement]:
         rows = self.conn.execute(
             "SELECT * FROM statements WHERE package_id = ? AND length(text) >= ? ORDER BY seq",

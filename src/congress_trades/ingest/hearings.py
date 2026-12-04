@@ -25,10 +25,12 @@ MODS_URL = "https://www.govinfo.gov/metadata/pkg/{pid}/mods.xml"
 MODS_NS = {"m": "http://www.loc.gov/mods/v3"}
 
 _NAME = r"[A-Z][A-Za-z'\-]+(?: [A-Z][A-Za-z'\-]+)?"  # one or two words: "Van Hollen"
+_OF_STATE = r"(?: of [A-Z][a-z]+(?: [A-Z][a-z]+)?)?"  # "Mr. Johnson of Louisiana"
 SPEAKER_RE = re.compile(
     r"^ {4}("
-    rf"(?:Mr|Ms|Mrs|Dr)\. {_NAME}"
-    rf"|(?:Chairman|Chairwoman|Chair|Senator|Secretary|Ambassador|General|Admiral) {_NAME}"
+    rf"(?:Mr|Ms|Mrs|Dr)\. {_NAME}{_OF_STATE}"
+    rf"|Senator {_NAME}{_OF_STATE}"
+    rf"|(?:Chairman|Chairwoman|Chair|Secretary|Ambassador|General|Admiral) {_NAME}"
     r"|The (?:Chairman|Chairwoman|Chair)"
     # GPO marks a resumed turn after an interruption, or a member taking the gavel. Both
     # start a new turn; the marker is not part of the speaker's name.
@@ -87,6 +89,25 @@ def parse_committee(text: str) -> str:
         found.append(name.title())
     subs = [c for c in found if c.startswith("Subcommittee")]
     return (subs or found or [""])[0]
+
+
+def parse_presiding(text: str) -> str | None:
+    """Name of the member presiding when the hearing opened, from GPO's standard line.
+
+    "The committee met, pursuant to notice, at 10 a.m., ..., Hon. Mike Rogers (chairman of
+    the committee) presiding." It is the referent of "The Chairman." speaker labels.
+    """
+    head = " ".join(text[:30000].split())
+    # Lowercase only: "[Presiding.]" marks mid-hearing gavel changes, not the opening chair.
+    m = re.search(r"\bpresiding\b", head)
+    if not m:
+        return None
+    window = head[max(0, m.start() - 300):m.start()]
+    hons = list(re.finditer(r"\bHon\.\s+", window))
+    if not hons:
+        return None
+    name = re.match(r"(?:[A-Z][\w.'\-]*\s?)+", window[hons[-1].end():])
+    return name.group(0).strip() if name else None
 
 
 def parse_statements(package_id: str, text: str) -> list[Statement]:
