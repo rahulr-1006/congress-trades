@@ -1,8 +1,11 @@
 from datetime import date
 from pathlib import Path
 
+from congress_trades import http
 from congress_trades.ingest.hearings import (
     build_hearing,
+    html_to_text,
+    list_packages,
     parse_committee,
     parse_mods,
     parse_statements,
@@ -47,3 +50,18 @@ def test_build_hearing_falls_back_to_transcript_committee_and_issue_date():
     assert h.held_on == date(2023, 6, 20)
     assert h.published_on is None
     assert h.committee.startswith("Subcommittee On Innovation")
+
+
+def test_list_packages_dedupes_and_sorts(monkeypatch):
+    sitemap = (b"<urlset>"
+               b"<url><loc>https://www.govinfo.gov/app/details/CHRG-118shrg53000</loc></url>"
+               b"<url><loc>https://www.govinfo.gov/app/details/CHRG-118hhrg52345</loc></url>"
+               b"<url><loc>https://www.govinfo.gov/content/pkg/CHRG-118hhrg52345/pdf</loc></url>"
+               b"</urlset>")
+    monkeypatch.setattr(http, "get", lambda url, **kw: sitemap)
+    assert list_packages(2023) == ["CHRG-118hhrg52345", "CHRG-118shrg53000"]
+
+
+def test_html_to_text_strips_tags_and_unescapes():
+    raw = b"<html><pre>    Mr. Smith. AT&amp;T &#8212; and Intel.</pre></html>"
+    assert html_to_text(raw) == "    Mr. Smith. AT&T — and Intel."
