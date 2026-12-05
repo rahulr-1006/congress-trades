@@ -219,7 +219,9 @@ hypothesis.
 
 **Conclusion:** within this design (published transcripts, 20-day hold, Carhart alpha, one
 event per hearing × company), statement-level LLM stance from congressional hearings shows no
-tradable edge. That matches the post-STOCK Act literature and this plan's stated prior.
+tradable edge. That is consistent with this plan's prior, which comes from studies of members'
+own trades (Eggers & Hainmueller 2013; Belmont et al. 2022). No cited study tested hearing
+statements directly.
 
 ## Pre-registration 2 (2026-12-05): contrarian test on the holdout
 

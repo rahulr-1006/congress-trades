@@ -198,8 +198,10 @@ nothing beyond which companies were mentioned. The stocks the models shorted ten
 afterwards (value-tilted names such as banks and energy), but that is a post-hoc secondary
 observation, not a strategy.
 
-This null result matches the post-STOCK Act literature. The holdout was not run: the dev test
-failed, so there was nothing for it to confirm. Full numbers, leg breakdowns and deviations
+This null result is consistent with the plan's prior, which comes from papers on members' own
+trades (no edge after the STOCK Act). Those papers did not test hearing statements. The primary
+test was not run on the holdout: it failed on dev, so there was nothing to confirm. The holdout
+is reserved for one pre-registered contrarian test (pre-registration 2 in the plan). Full numbers, leg breakdowns and deviations
 from the plan are in [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md#2026-12-05-primary-test-llm_v0-dev-split-fails).
 
 ## Roadmap
