@@ -12,7 +12,8 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "pypdf>=5"]
+pdf = ["pypdf>=5"]  # House PTR transaction parsing
 llm = ["llama-cpp-python>=0.3.30"]
 train = ["mlx-lm>=0.30; sys_platform == 'darwin'"]
 

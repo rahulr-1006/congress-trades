@@ -17,7 +17,7 @@ companies/sectors) before or as the market reacts.
 | Topic tags | ⬜ (planned: LLM task) |
 | Live video/audio (C-SPAN, committee streams) → speech-to-text (whisper.cpp) for when transcripts lag | ⬜ |
 | House PTR filings index (who filed, when) | ✅ `ingest/house_ptr.py` |
-| House PTR transactions (ticker, side, amount, date) | ⬜ e-filed PDFs are RC4-encrypted with glyph-ID fonts: needs a PDF library (`pypdf`) or a custom text-layout parser; ~13% are scanned images |
+| House PTR transactions (ticker, side, amount, date, owner) | ✅ `ingest/ptr_transactions.py`, e-filed PDFs via the optional `pdf` extra (`pypdf`); scanned paper filings (~13%) are recorded as `no text layer`, not OCR'd |
 
 ## 3. Local LLM inference (llama.cpp)
 | Requirement | Status |

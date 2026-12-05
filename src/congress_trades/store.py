@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .ingest.people import Participant
+from .ingest.ptr_transactions import Transaction
 from .market.prices import PriceSeries
 from .market.tickers import Listing
 from .models import Filing, Hearing, Statement
@@ -87,6 +88,30 @@ CREATE TABLE IF NOT EXISTS filings (
     year           INTEGER NOT NULL,
     filing_date    TEXT NOT NULL
 );
+-- One row per PTR PDF processed. status is "ok" or why it has no transactions ("no text
+-- layer" for scanned paper filings, "http 404"). Transient failures are not recorded, so
+-- the next run retries them.
+CREATE TABLE IF NOT EXISTS ptr_documents (
+    doc_id       TEXT PRIMARY KEY,
+    status       TEXT NOT NULL,
+    transactions INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ptr_transactions (
+    doc_id      TEXT NOT NULL,
+    seq         INTEGER NOT NULL,
+    owner       TEXT NOT NULL,
+    asset       TEXT NOT NULL,
+    asset_type  TEXT NOT NULL,
+    ticker      TEXT NOT NULL,
+    tx_type     TEXT NOT NULL,
+    tx_date     TEXT NOT NULL,
+    notified_on TEXT NOT NULL,
+    amount      TEXT NOT NULL,
+    amount_low  INTEGER NOT NULL,
+    amount_high INTEGER,
+    PRIMARY KEY (doc_id, seq)
+);
+CREATE INDEX IF NOT EXISTS ptr_transactions_ticker ON ptr_transactions (ticker, tx_date);
 """
 
 # Columns added after the first release; applied to older databases on open.
@@ -287,5 +312,45 @@ class Store:
         return [
             Filing(r["doc_id"], r["first"], r["last"], r["state_district"], r["year"],
                    date.fromisoformat(r["filing_date"]))
+            for r in rows
+        ]
+
+    # --- PTR transactions -----------------------------------------------
+    def save_ptr_transactions(self, doc_id: str, txs: Iterable[Transaction],
+                              status: str = "ok") -> None:
+        rows = [(t.doc_id, t.seq, t.owner, t.asset, t.asset_type, t.ticker, t.tx_type,
+                 t.tx_date.isoformat(), t.notified_on.isoformat(), t.amount, t.amount_low,
+                 t.amount_high) for t in txs]
+        with self.conn:
+            self.conn.execute("DELETE FROM ptr_transactions WHERE doc_id = ?", (doc_id,))
+            self.conn.executemany(
+                "INSERT INTO ptr_transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            self.conn.execute("INSERT OR REPLACE INTO ptr_documents VALUES (?, ?, ?)",
+                              (doc_id, status, len(rows)))
+
+    def ptr_status(self, doc_id: str) -> str | None:
+        r = self.conn.execute("SELECT status FROM ptr_documents WHERE doc_id = ?",
+                              (doc_id,)).fetchone()
+        return r["status"] if r else None
+
+    def filings_without_transactions(self, years: Iterable[int] | None = None) -> list[Filing]:
+        """Filings whose PDF has not been processed yet, oldest first."""
+        wanted = set(years or ())
+        return [f for f in reversed(self.filings())
+                if (not wanted or f.year in wanted) and self.ptr_status(f.doc_id) is None]
+
+    def ptr_transactions(self, ticker: str | None = None,
+                         since: date | None = None) -> list[Transaction]:
+        sql, args = "SELECT * FROM ptr_transactions WHERE 1 = 1", []
+        if ticker:
+            sql, args = sql + " AND ticker = ?", [*args, ticker.upper()]
+        if since:
+            sql, args = sql + " AND tx_date >= ?", [*args, since.isoformat()]
+        rows = self.conn.execute(sql + " ORDER BY tx_date DESC, doc_id, seq", args)
+        return [
+            Transaction(r["doc_id"], r["seq"], r["owner"], r["asset"], r["asset_type"],
+                        r["ticker"], r["tx_type"], date.fromisoformat(r["tx_date"]),
+                        date.fromisoformat(r["notified_on"]), r["amount"], r["amount_low"],
+                        r["amount_high"])
             for r in rows
         ]

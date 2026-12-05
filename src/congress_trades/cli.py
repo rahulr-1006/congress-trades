@@ -17,7 +17,7 @@ from .analysis import most_active
 from .backtest import report, splits
 from .backtest.event_study import HORIZONS, run_event_study
 from .ingest import hearings as src
-from .ingest import house_ptr
+from .ingest import house_ptr, ptr_transactions
 from .ingest.people import resolve_speakers, with_presiding
 from .market import tickers as tk
 from .market.factors import load_factors
@@ -442,6 +442,55 @@ def _ptr_ingest(args, store: Store) -> int:
     return 0
 
 
+def _ptr_transactions_one(store: Store, f) -> str:
+    try:
+        pdf = ptr_transactions.fetch_pdf(f.year, f.doc_id)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            store.save_ptr_transactions(f.doc_id, [], "http 404")
+            return f"skip  {f.doc_id} (http 404)"
+        return f"error {f.doc_id}: HTTP {e.code}"
+    except FETCH_ERRORS as e:
+        return f"error {f.doc_id}: {type(e).__name__}: {e}"
+    try:
+        status, txs = ptr_transactions.read_pdf(f.doc_id, pdf)
+    except Exception as e:  # pypdf's errors share no narrower base class
+        # A malformed PDF stays malformed: record it so later runs don't re-download it.
+        status, txs = f"unreadable: {type(e).__name__}", []
+    store.save_ptr_transactions(f.doc_id, txs, status)
+    if not txs:
+        return f"skip  {f.doc_id} ({status})"
+    return f"saved {f.doc_id} {f.last}: {len(txs)} transactions"
+
+
+def _ptr_transactions(args, store: Store) -> int:
+    ptr_transactions.require_pypdf()
+    todo = store.filings_without_transactions(args.year)[:args.limit]
+    if not todo:
+        print("No unprocessed filings. Run `congress-trades ptr ingest` to add more.")
+        return 0
+    errors = 0
+    for f in todo:
+        msg = _ptr_transactions_one(store, f)
+        errors += msg.startswith("error")
+        print(msg)
+    print(f"{len(todo)} filings processed, {errors} errors")
+    return 1 if errors else 0
+
+
+def _ptr_trades(args, store: Store) -> int:
+    names = {f.doc_id: f"{f.first} {f.last}" for f in store.filings()}
+    rows = store.ptr_transactions(ticker=args.ticker, since=args.since)[:args.limit]
+    if not rows:
+        print("No transactions stored. Run `congress-trades ptr transactions` first.")
+        return 1
+    for t in rows:
+        owner = f" ({ptr_transactions.OWNERS[t.owner]})" if t.owner else ""
+        print(f"{t.tx_date}  {t.ticker or '-':<6} {t.tx_type:<11} {t.amount:<24} "
+              f"{names.get(t.doc_id, t.doc_id)}{owner}")
+    return 0
+
+
 def _ptr_top(args, store: Store) -> int:
     rows = most_active(store.filings(since=args.since), limit=args.limit)
     if not rows:
@@ -581,6 +630,17 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--limit", type=int, default=10)
     pt.add_argument("--since", type=iso, default=None)
     pt.set_defaults(func=_ptr_top)
+    px = pp.add_parser("transactions",
+                       help="Download stored filings' PDFs and parse their trades (needs pypdf)")
+    px.add_argument("--year", type=int, nargs="+", default=None,
+                    help="Only filings from these years (default: all stored)")
+    px.add_argument("--limit", type=int, default=None)
+    px.set_defaults(func=_ptr_transactions)
+    pr = pp.add_parser("trades", help="Parsed PTR transactions, newest first")
+    pr.add_argument("--ticker", default=None)
+    pr.add_argument("--since", type=iso, default=None)
+    pr.add_argument("--limit", type=int, default=50)
+    pr.set_defaults(func=_ptr_trades)
     return p
 
 

@@ -7,11 +7,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Trading signals from U.S. congressional hearing transcripts. A local LLM (llama.cpp, GGUF)
 extracts companies, stance, and policy signals per statement; signals are validated with an
 event study against SPY. Python 3.10+, stdlib-only core (no runtime deps; HTTP via `urllib`).
+Optional extras add heavy or platform-specific pieces; import them lazily, inside the
+function that needs them.
 
 ## Commands
 
 ```bash
-pip install -e ".[dev]"          # core + pytest/ruff (what CI installs)
+pip install -e ".[dev]"          # core + pytest/ruff/pypdf (what CI installs)
+pip install -e ".[pdf]"          # + pypdf, needed for `ptr transactions`
 pip install -e ".[dev,llm]"      # + llama-cpp-python, needed for extract/distill
 pip install -e ".[train]"        # + mlx-lm (macOS only), needed for distill train/export
 
@@ -83,7 +86,7 @@ one area and run only their own tests:
 
 | Area | Owns | Tests |
 | --- | --- | --- |
-| ingest | `ingest/`, `http.py`, `store.py` | `test_hearings`, `test_house_ptr`, `test_store_and_analysis` |
+| ingest | `ingest/`, `http.py`, `store.py` | `test_hearings`, `test_people`, `test_backfill`, `test_house_ptr`, `test_ptr_transactions`, `test_http`, `test_store_and_analysis` |
 | llm | `llm/`, `training/` | `test_llm_tasks`, `test_training` |
 | backtest | `backtest/`, `signals/`, `market/` | `test_event_study`, `test_metrics`, `test_scoring`, `test_market` |
 
