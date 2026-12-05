@@ -56,3 +56,14 @@ def test_split_by_model_cutoff():
     new = Hearing("CHRG-2", "t", "c", "HOUSE", 118, date(2024, 3, 1))
     dev, holdout = split([old, new])
     assert dev == [old] and holdout == [new]
+
+
+def test_invert_flips_direction_and_keeps_everything_else():
+    from congress_trades.signals.scoring import invert
+
+    ev = mention_baseline([(H, ST)], IDX, "held")
+    flipped = invert(ev)
+    assert [e.direction for e in flipped] == [-1] * len(ev)
+    assert [(e.ticker, e.decision_date, e.source) for e in flipped] == [
+        (e.ticker, e.decision_date, e.source) for e in ev]
+    assert invert(flipped) == ev

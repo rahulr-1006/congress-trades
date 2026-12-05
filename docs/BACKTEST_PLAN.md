@@ -220,3 +220,40 @@ hypothesis.
 **Conclusion:** within this design (published transcripts, 20-day hold, Carhart alpha, one
 event per hearing × company), statement-level LLM stance from congressional hearings shows no
 tradable edge. That matches the post-STOCK Act literature and this plan's stated prior.
+
+## Pre-registration 2 (2026-12-05): contrarian test on the holdout
+
+Written and committed **before** any hearing held after 2023-12-31 was downloaded. Until this
+commit, the local database held only the 625 dev hearings (2022–23).
+
+**Where the hypothesis came from (post hoc, on dev):** the primary test failed. In the
+secondary grid with `held` timing and a 20-day hold, though, the stocks both models called
+*bearish* outperformed after the hearing:
+- Llama 3.1 8B short leg: +20.7%/yr, t 2.46
+- Qwen2.5 14B short leg: +16.0%/yr, t 2.69, Holm 0.049 within its grid
+- Llama long − short: −28.2%/yr, t −2.26
+
+This was found after looking at the data, so dev cannot confirm it. Only the untouched holdout
+can.
+
+**H2:** stocks that the LLM calls bearish in a hearing outperform the stocks it calls bullish
+over the following 20 trading days.
+
+| Setting | Value |
+| --- | --- |
+| Model | Llama 3.1 8B Instruct Q4_K_M only. Qwen2.5 is excluded because its training data runs into 2024, which overlaps the holdout. |
+| Task and prompt | `combined`, `llm/prompts/combined.md` unchanged from commit `12b6f87` |
+| Scorer | `llm_v0` with every direction flipped (`validate --contrarian`): long the bearish calls, short the bullish calls. Sentiment threshold 0.5, grounding and netting unchanged. |
+| Sample | `--split holdout`: hearings held after 2023-12-31 from the same market committees as dev (`MARKET_COMMITTEES` in `cli.py`), as published on GovInfo on the download date. Fetched with `hearings sync --years-back 2` (2024–2026 sitemaps). |
+| Candidates | Same as dev: ≥ 200 characters and mentioning a listed company (current ticker universe; the survivorship caveat applies). |
+| Timing | `held`. Entry is at the first close after the hearing date, which assumes a system that processes hearings live. Hearings are broadcast live, so this is achievable in principle. |
+| Portfolio | Long − short, 20-trading-day hold, net of 10 bps/side, ≥ 10 positions per leg, Carhart 4-factor, Newey-West lag 20 |
+| Pass | Alpha > 0 with NW t > 2 **and** direction-shuffle p < 0.05 (500 reps, seed 0) |
+| Underpowered | If fewer than 60 long − short days qualify, the result is reported as inconclusive and counted as a failure. |
+
+**Rules:**
+- One run. No prompt, threshold, hold or timing changes after the holdout data is downloaded.
+- Secondary tests (reported only, not used to claim success): `published` timing on the same
+  spec, and each leg on its own.
+- If H2 fails or is inconclusive, the project is shelved. Intraday-reaction and member-holdings
+  ideas go to the parking lot, not into another test on this data.

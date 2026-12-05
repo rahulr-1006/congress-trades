@@ -14,6 +14,7 @@ Two scorers so the LLM always has something to beat:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date
 
 from ..backtest.event_study import Event
@@ -89,3 +90,12 @@ def llm_v0(
     # Ties (equal bullish and bearish statements) carry no direction, so they are dropped.
     return [Event(t, d, 1 if total > 0 else -1, src)
             for (_, t), (total, d, src) in net.items() if total != 0]
+
+
+def invert(events: Iterable[Event]) -> list[Event]:
+    """Contrarian view: long what the scorer is bearish on, short what it is bullish on.
+
+    Exists for one pre-registered test (BACKTEST_PLAN.md, pre-registration 2). On dev, the
+    stocks the LLM called bearish outperformed, and only the holdout can say if that's real.
+    """
+    return [replace(e, direction=-e.direction) for e in events]

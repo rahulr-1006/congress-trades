@@ -297,8 +297,10 @@ def _validate(args, store: Store) -> int:
 
     def events_for(timing: str) -> list:
         if args.scorer == "baseline":
-            return scoring.mention_baseline(items, index, timing)
-        return scoring.llm_v0(items, outputs, index, timing, args.sentiment_threshold)
+            evs = scoring.mention_baseline(items, index, timing)
+        else:
+            evs = scoring.llm_v0(items, outputs, index, timing, args.sentiment_threshold)
+        return scoring.invert(evs) if args.contrarian else evs
 
     timings = ["held", "published"] if args.grid else [args.timing]
     by_timing = {t: events_for(t) for t in timings}
@@ -314,14 +316,16 @@ def _validate(args, store: Store) -> int:
     prices = {t: load_prices(store, t, lo, hi) for t in sorted({e.ticker for e in every})}
 
     if args.grid:
-        print(f"scorer={args.scorer} split={args.split} hearings={len(pool)} "
+        print(f"scorer={args.scorer}{'(contrarian)' if args.contrarian else ''} "
+              f"split={args.split} hearings={len(pool)} "
               + " ".join(f"events[{t}]={len(v)}" for t, v in by_timing.items()) + "\n")
         factors = load_factors(args.db.parent / "factors")
         print(report.grid_report(by_timing, prices, bench, factors, HORIZONS, args.cost_bps,
                                  args.min_positions))
         return 0
     events = by_timing[args.timing]
-    print(f"scorer={args.scorer} timing={args.timing} split={args.split} "
+    print(f"scorer={args.scorer}{'(contrarian)' if args.contrarian else ''} "
+          f"timing={args.timing} split={args.split} "
           f"hearings={len(pool)} events={len(events)} benchmark={args.benchmark}\n")
     if args.method == "event":
         res = run_event_study(events, prices, bench)
@@ -580,6 +584,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--seed", type=int, default=0)
     v.add_argument("--min-positions", type=int, default=10,
                    help="Drop portfolio days with fewer open positions per leg (ctp, grid)")
+    v.add_argument("--contrarian", action="store_true",
+                   help="Flip every signal's direction (pre-registration 2 in BACKTEST_PLAN.md)")
     v.add_argument("--grid", action="store_true",
                    help="Secondary grid: held/published × hold 1/5/20 × legs, Holm-adjusted")
     v.set_defaults(func=_validate)
