@@ -6,25 +6,26 @@ CMaps, so reading them needs a real PDF library: ``pypdf``, the optional ``pdf``
 Paper filings (``8xxxxxx``/``9xxxxxx``, ~13% in 2025) are scanned images with no text layer
 and are reported as such rather than OCR'd.
 
-pypdf's plain text for one transaction row looks like::
+The transactions table is read by position, not from pypdf's plain text. In plain text,
+cells that wrap interleave with their neighbours: a wrapped amount ("$15,001 -" /
+"$50,000") lands around the next asset name, and multi-line comments run into the next
+row. Positions are unambiguous:
 
-    SP AbbVie Inc. Common Stock (ABBV)
-    [ST]
-    S (partial) 07/22/2025 08/13/2025 $1,001 - $15,000
-    F S: New
-    S O: Charles Schwab Brokerage Account 924
-
-Labels such as "Filing Status" come out as their first letter only (the rest of each word
-is set in a font without a text mapping), which is why detail lines read ``F S:``. Rows
-wrap at arbitrary points, so parsing joins the table body into one string and matches rows
-by their fixed tail: ``[asset type] tx-type date date amount``.
+- Column boundaries come from the header row ("Owner", "Asset", "Transaction", ...),
+  which repeats on every page.
+- A row starts at its transaction-type cell (P, S, S (partial), E). The owner code and the
+  first line of the asset share that baseline; wrapped lines sit below it, above the
+  next row.
+- Table cells are set at 12pt; the per-row detail lines (Filing Status, Subholding Of,
+  Description, Comments) beneath them at 11.4pt, so they are dropped by size.
 """
 
 from __future__ import annotations
 
 import io
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from .. import http
@@ -35,25 +36,17 @@ NO_TEXT = "no text layer"  # scanned paper filing
 TX_TYPES = {"P": "purchase", "S": "sale", "S (partial)": "partial sale", "E": "exchange"}
 OWNERS = {"SP": "spouse", "JT": "joint", "DC": "dependent child"}
 
-_TABLE_HEADER = {"ID Owner Asset Transaction", "Type", "Date Notification", "Date",
-                 "Amount Cap.", "Gains >", "$200?"}
-# Per-row detail lines (Filing Status, Subholding Of, Description, Comments, Location).
-_DETAIL = re.compile(r"^(?:F S|S O|D|C|L):")
-# Everything after the transactions table: footnote, investment vehicles, certification.
-_TABLE_END = re.compile(r"^(?:\* For the complete list|I V D$|I P O$|C S$)")
-_FILING_ID = re.compile(r"^Filing ID #\d+$")
+# Header label -> column it starts. "Date" appears twice (under "Notification" too); the
+# topmost one is the transaction date.
+HEADER = {"Owner": "owner", "Asset": "asset", "Transaction": "tx_type", "Date": "tx_date",
+          "Notification": "notified_on", "Amount": "amount", "Cap.": "cap_gains"}
+TABLE_END = "* For the complete list"  # footnote right after the table
+_X_SLACK = 3.0  # cells start a point or two left of their header label
+_Y_SLACK = 2.0  # baseline jitter within one line
 
-_DATE = r"\d\d/\d\d/\d{4}"
-_MONEY = r"\$[\d,]+"
-# The fixed columns that end every row; the asset cell before them wraps freely.
-TAIL_RE = re.compile(
-    r"(?<!\S)(?P<tx>S \(partial\)|P|S|E)\s+"
-    rf"(?P<date>{_DATE})\s+(?P<notified>{_DATE})\s+"
-    rf"(?P<amount>{_MONEY}\s*-\s*{_MONEY}|(?:Spouse/DC )?Over {_MONEY}|{_MONEY})"
-)
-_ASSET_TYPE = re.compile(r"\s*\[([A-Z]{2})\]")
-_OWNER = re.compile(r"^(SP|JT|DC)\s+")
-_TICKER = re.compile(r"\(([A-Z][A-Z0-9.\-]{0,9})\)\s*$")
+_ASSET_TYPE = re.compile(r"^(.*?)\s*\[([A-Z]{2})\]\s*$")
+_TICKER = re.compile(r"\(([A-Z][A-Z0-9.$\-]{0,9})\)\s*$")  # "(BRK.B)", preferred "(COF$I)"
+_DAY = "%m/%d/%Y"
 
 
 @dataclass(frozen=True)
@@ -72,14 +65,14 @@ class Transaction:
     amount_high: int | None  # None for open-ended "Over $X"
 
 
-def pdf_text(pdf: bytes) -> str:
-    """Text of every page, in order. Needs pypdf (``pip install -e '.[pdf]'``)."""
-    try:
-        from pypdf import PdfReader
-    except ImportError as e:  # stdlib-only installs still ingest the PTR index
-        raise RuntimeError("PTR transactions need pypdf: pip install -e '.[pdf]'") from e
-    reader = PdfReader(io.BytesIO(pdf))
-    return "\n".join(page.extract_text() or "" for page in reader.pages).replace("\x00", "")
+@dataclass(frozen=True)
+class Fragment:
+    """One run of text as pypdf draws it, in page coordinates (y grows upward)."""
+    page: int
+    x: float
+    y: float
+    size: float
+    text: str
 
 
 def require_pypdf() -> None:
@@ -90,28 +83,106 @@ def require_pypdf() -> None:
         raise RuntimeError("PTR transactions need pypdf: pip install -e '.[pdf]'") from e
 
 
-def has_text_layer(text: str) -> bool:
-    return "$200?" in text  # last line of the e-filed table header
+def pdf_fragments(pdf: bytes) -> list[Fragment]:
+    """Every text run in the PDF with its position and font size."""
+    require_pypdf()
+    from pypdf import PdfReader
+
+    out: list[Fragment] = []
+    for n, page in enumerate(PdfReader(io.BytesIO(pdf)).pages):
+        def visit(text, cm, tm, font, size, n=n):
+            text = text.replace("\x00", "").strip()
+            if text:  # position = text matrix origin mapped through the CTM
+                x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+                y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+                out.append(Fragment(n, x, y, size, text))
+        page.extract_text(visitor_text=visit)
+    return out
 
 
-def _table_body(text: str) -> str:
-    lines, in_table = [], False
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line == "$200?":
-            in_table = True  # the header repeats on every page
+def has_text_layer(frags: list[Fragment]) -> bool:
+    return any(f.text == "$200?" for f in frags)  # last line of the e-filed table header
+
+
+@dataclass
+class _Row:
+    cells: dict[str, list[Fragment]] = field(default_factory=dict)
+
+    def add(self, column: str, frag: Fragment) -> None:
+        self.cells.setdefault(column, []).append(frag)
+
+    def text(self, column: str) -> str:
+        frags = self.cells.get(column, [])
+        # Reading order within a cell: top line first, left to right.
+        ordered = sorted(frags, key=lambda f: (f.page, -round(f.y / _Y_SLACK), f.x))
+        return " ".join(" ".join(f.text for f in ordered).split())
+
+
+def _columns(page_frags: list[Fragment]) -> list[tuple[float, str]] | None:
+    """(left x, column) for the page's table header, left to right; None if no table."""
+    found: dict[str, Fragment] = {}
+    for f in page_frags:
+        col = HEADER.get(f.text)
+        if col and (col not in found or f.y > found[col].y):
+            found[col] = f
+    if len(found) < len(HEADER):
+        return None
+    return sorted((f.x - _X_SLACK, col) for col, f in found.items())
+
+
+def _column_at(columns: list[tuple[float, str]], x: float) -> str | None:
+    col = None
+    for left, name in columns:
+        if x >= left:
+            col = name
+    return col
+
+
+def _table_rows(frags: list[Fragment]) -> list[_Row]:
+    pages: dict[int, list[Fragment]] = {}
+    for f in frags:
+        pages.setdefault(f.page, []).append(f)
+    tables = []  # (columns, table body, whether the table ends here) per page with a table
+    for n in sorted(pages):
+        page = pages[n]
+        columns = _columns(page)
+        if columns is None:
             continue
-        if not in_table or line in _TABLE_HEADER or _FILING_ID.match(line):
-            continue
-        if _TABLE_END.match(line):
-            break
-        if line and not _DETAIL.match(line):
-            lines.append(line)
-    return " ".join(lines)
+        top = min(f.y for f in page if f.text == "$200?") - _Y_SLACK
+        ends = [f.y for f in page if f.text.startswith(TABLE_END)]
+        bottom = max(ends) + _Y_SLACK if ends else float("-inf")
+        body = [f for f in page if bottom < f.y < top and not f.text.startswith("Filing ID #")]
+        tables.append((columns, body, bool(ends)))
+    anchors_by_page = [[f for f in body
+                        if _column_at(columns, f.x) == "tx_type" and f.text in TX_TYPES]
+                       for columns, body, _ in tables]
+    sizes = Counter(round(f.size, 1) for anchors in anchors_by_page for f in anchors)
+    if not sizes:
+        return []
+    cell_size = sizes.most_common(1)[0][0]
 
-
-def _day(s: str) -> date:
-    return datetime.strptime(s, "%m/%d/%Y").date()
+    rows: list[_Row] = []
+    for (columns, body, table_ends), anchors in zip(tables, anchors_by_page, strict=True):
+        # A page can hold only the tail of the previous page's last row.
+        starts = sorted({round(f.y, 1) for f in anchors}, reverse=True)
+        page_rows = [_Row() for _ in starts]
+        for f in body:
+            if abs(f.size - cell_size) > 0.05:
+                continue  # detail lines under each row
+            col = _column_at(columns, f.x)
+            if col is None:
+                continue
+            # The row whose baseline is the nearest at or above this line.
+            i = next((i for i in range(len(starts) - 1, -1, -1)
+                      if f.y <= starts[i] + _Y_SLACK), None)
+            if i is not None:
+                page_rows[i].add(col, f)
+            elif rows:  # wrapped onto a new page above its first row: the previous row's
+                rows[-1].add(col, f)
+        rows.extend(page_rows)
+        if table_ends:
+            break  # nothing after the footnote is part of the table
+    return rows
 
 
 def _amount_bounds(amount: str) -> tuple[int, int | None]:
@@ -121,62 +192,50 @@ def _amount_bounds(amount: str) -> tuple[int, int | None]:
     return values[0], values[-1]
 
 
-def _asset_cells(body: str, tails: list[re.Match]) -> list[str]:
-    """Asset text for each row, given the row tails found in the table body.
+def _transaction(doc_id: str, seq: int, row: _Row) -> Transaction | None:
+    asset, asset_type = row.text("asset"), ""
+    if m := _ASSET_TYPE.match(asset):
+        asset, asset_type = m.group(1), m.group(2)
+    ticker = _TICKER.search(asset)
+    amount = row.text("amount")
+    try:
+        low, high = _amount_bounds(amount)
+        tx_date = datetime.strptime(row.text("tx_date"), _DAY).date()
+        notified = datetime.strptime(row.text("notified_on"), _DAY).date()
+    except (ValueError, IndexError):
+        return None  # a row missing a date or amount is not a reportable transaction
+    owner = row.text("owner")
+    return Transaction(
+        doc_id=doc_id,
+        seq=seq,
+        owner=owner if owner in OWNERS else "",
+        asset=asset,
+        asset_type=asset_type,
+        ticker=ticker.group(1) if ticker else "",
+        tx_type=row.text("tx_type"),
+        tx_date=tx_date,
+        notified_on=notified,
+        amount=amount,
+        amount_low=low,
+        amount_high=high,
+    )
 
-    pypdf emits the tail columns at the height of the asset cell's middle line, so a
-    wrapped asset can straddle its own tail: "SP Autodesk, Inc. - Common Stock P 06/17/2025
-    08/13/2025 $1,001 - $15,000 (ADSK) [ST]". A row whose text before the tail has no
-    "[XX]" asset-type code takes the text after it, up to the code, as its continuation.
-    """
-    bounds = [0, *(x for t in tails for x in t.span()), len(body)]
-    segments = [body[bounds[i]:bounds[i + 1]] for i in range(0, len(bounds), 2)]
-    cells = []
-    for i in range(len(tails)):
-        cell = segments[i]
-        if not _ASSET_TYPE.search(cell) and (code := _ASSET_TYPE.search(segments[i + 1])):
-            cell += " " + segments[i + 1][:code.end()]
-            segments[i + 1] = segments[i + 1][code.end():]
-        cells.append(" ".join(cell.split()))
-    return cells
 
-
-def parse_transactions(doc_id: str, text: str) -> list[Transaction]:
-    """Transactions in a PTR's extracted text, in filing order."""
-    body = _table_body(text)
-    tails = list(TAIL_RE.finditer(body))
+def parse_fragments(doc_id: str, frags: list[Fragment]) -> list[Transaction]:
+    """Transactions in a PTR's positioned text, in filing order."""
     out: list[Transaction] = []
-    for tail, cell in zip(tails, _asset_cells(body, tails), strict=True):
-        owner = ""
-        if o := _OWNER.match(cell):
-            owner, cell = o.group(1), cell[o.end():]
-        code = _ASSET_TYPE.search(cell)
-        asset = cell[:code.start()] if code else cell
-        ticker = _TICKER.search(asset)
-        low, high = _amount_bounds(tail.group("amount"))
-        out.append(Transaction(
-            doc_id=doc_id,
-            seq=len(out),
-            owner=owner,
-            asset=asset.strip(),
-            asset_type=code.group(1) if code else "",
-            ticker=ticker.group(1) if ticker else "",
-            tx_type=tail.group("tx"),
-            tx_date=_day(tail.group("date")),
-            notified_on=_day(tail.group("notified")),
-            amount=" ".join(tail.group("amount").split()),
-            amount_low=low,
-            amount_high=high,
-        ))
+    for row in _table_rows(frags):
+        if tx := _transaction(doc_id, len(out), row):
+            out.append(tx)
     return out
 
 
 def read_pdf(doc_id: str, pdf: bytes) -> tuple[str, list[Transaction]]:
     """(status, transactions) for one PTR PDF; status is "ok" only when rows were found."""
-    text = pdf_text(pdf)
-    if not has_text_layer(text):
+    frags = pdf_fragments(pdf)
+    if not has_text_layer(frags):
         return NO_TEXT, []
-    txs = parse_transactions(doc_id, text)
+    txs = parse_fragments(doc_id, frags)
     return ("ok" if txs else "no transactions"), txs
 
 
