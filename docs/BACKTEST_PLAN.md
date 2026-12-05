@@ -157,3 +157,66 @@ The 1-day number is the only one past 2, and it doesn't survive scrutiny:
 - **The primary test** (`llm_v0`) needs `extract` outputs from a GGUF model; none exist in
   this database yet.
 - **The holdout**: untouched.
+
+### 2026-12-05: primary test, `llm_v0`, dev split. **Fails.**
+
+**Sample:**
+- The same 625 dev hearings as the baseline entry above. Both models saw the same
+  2,390 candidate statements: dev, ≥ 200 characters, mentioning a listed company.
+- Both use the `combined` task with grammar-constrained JSON. Llama produced 1 invalid output out
+  of 2,390 calls; Qwen produced none.
+- After grounding and netting to one event per hearing × company, Llama 3.1 8B gives
+  743 events and Qwen2.5 14B gives 565.
+- 0% of events were lost to missing prices.
+
+**Primary spec** (calendar-time, `published`, 20-day hold, long − short, net of 10 bps/side,
+≥ 10 positions per leg, 500 placebo reps):
+
+| Model | Days | α/yr gross | α/yr net | NW t | Direction-shuffle p | Random-date p | Pass |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Llama 3.1 8B Q4_K_M | 187 | −2.2% | −6.9% | −0.60 | 0.525 | 0.226 | No |
+| Qwen2.5 14B Q4_K_M | 101 | −24.1% | −28.5% | −1.32 | 0.900 | 0.707 | No |
+
+The pass bar (α > 0, NW t > 2, direction-shuffle p < 0.05) fails on its first condition for both
+models, so the Holm correction across the two co-primary tests changes nothing.
+
+**Legs** (net α/yr, NW t; the short leg holds the shorted stocks, so negative means the shorts
+worked):
+
+| Model | Long | Short | Short-leg HML loading |
+| --- | --- | --- | --- |
+| Llama 3.1 8B | +0.7% (0.05), 252 days | +7.1% (0.77), 325 days | 0.45 |
+| Qwen2.5 14B | −4.8% (−0.27), 161 days | +18.9% (1.89), 227 days | 0.46 |
+
+**Reading:**
+- The LLM's stance adds nothing measurable. With direction-shuffle p values of 0.53 and 0.90,
+  randomly reassigning long and short labels does as well as the models' calls, or better.
+- Neither model beats the mention baseline (+7.8%/yr long-only, t 1.15, random-date p 0.062 at
+  500 reps), and the baseline is not significant either.
+- The stocks both models shorted *rose* after publication. Those shorts load on value
+  (HML ≈ 0.45): the models are bearish on the companies members attack, which skew toward banks
+  and energy.
+  - This is a secondary result found after seeing the data, and Qwen's t of 1.89 does not
+    survive any correction. It is **not** evidence for a contrarian strategy and will not be
+    tested as one on this data.
+- Qwen's training data runs into 2024, so on dev hearings it could have "remembered" outcomes.
+  That bias would push toward a pass, and Qwen still failed by the wider margin.
+- The long-short series are short (101–187 qualifying days), so the test has low power. A small
+  effect would not be detectable here. Large effects are ruled out.
+
+**Deviations from this plan, recorded for transparency:**
+- 500 placebo reps instead of the planned 200, for more precise p-values. Nothing else changed.
+- Llama 3.1 8B was added as a co-primary model on 2026-12-04 at about 23:45. At that point a
+  Qwen run at 65% coverage had already been seen (−39.6%/yr, t −1.28, shuffle p 0.955). Llama
+  was chosen because its knowledge cutoff matches the dev/holdout split, not because of that
+  result. Making it the sole primary would have looked like moving the goalposts, so both models
+  are reported as co-primary.
+- The `--min-positions 10` rule from the 2026-12-04 amendment applies.
+
+**Holdout: not run.** The primary spec failed on dev, so there is no dev result for the holdout
+to confirm. The holdout stays untouched and is still available for any new, pre-registered
+hypothesis.
+
+**Conclusion:** within this design (published transcripts, 20-day hold, Carhart alpha, one
+event per hearing × company), statement-level LLM stance from congressional hearings shows no
+tradable edge. That matches the post-STOCK Act literature and this plan's stated prior.

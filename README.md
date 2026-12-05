@@ -181,6 +181,27 @@ Still no significant edge. Across the secondary grid (held/published × 1/5/20 d
 Holm-adjusted p is ≥ 0.89. Details, caveats and the amendment log are in
 [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md).
 
+### Primary test result: no edge
+
+The pre-registered primary test (`llm_v0`, long − short, `published` timing, dev split, net of
+10 bps/side) on 2,390 candidate statements, run with two local models:
+
+```
+model                events  days  alpha/yr net   NW t  direction-shuffle p  pass
+Llama 3.1 8B Q4_K_M     743   187         -6.9%  -0.60                0.525    no
+Qwen2.5 14B Q4_K_M      565   101        -28.5%  -1.32                0.900    no
+```
+
+The pass bar was alpha > 0, NW t > 2 **and** direction-shuffle p < 0.05. Both models fail on
+the sign of the alpha. The shuffle p values show that the LLM's bullish/bearish call adds
+nothing beyond which companies were mentioned. The stocks the models shorted tended to *rise*
+afterwards (value-tilted names such as banks and energy), but that is a post-hoc secondary
+observation, not a strategy.
+
+This null result matches the post-STOCK Act literature. The holdout was not run: the dev test
+failed, so there was nothing for it to confirm. Full numbers, leg breakdowns and deviations
+from the plan are in [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md#2026-12-05-primary-test-llm_v0-dev-split-fails).
+
 ## Roadmap
 
 - [x] Hearing transcript ingestion with speaker, committee, held + publish dates
@@ -190,7 +211,9 @@ Holm-adjusted p is ≥ 0.89. Details, caveats and the amendment log are in
 - [x] Event-study validation with baseline, timing modes, and cutoff-aware split
 - [x] Distillation pipeline: local 14B teacher → LoRA students → GGUF → quantization ([docs](docs/FINETUNING.md))
 - [x] Grammar-constrained decoding from JSON schemas
-- [ ] Full teacher run + student/quantization matrix (accuracy vs. latency vs. memory)
+- [x] Full teacher run (Qwen2.5-14B, 2,390 dev statements, 0 invalid outputs)
+- [x] Pre-registered primary backtest (Llama 3.1 8B + Qwen2.5 14B): no edge
+- [ ] Student/quantization matrix (accuracy vs. latency vs. memory)
 - [ ] Profile student decode speed (grammar vs. prefill vs. decode)
 - [ ] Hand-labeled gold set for extraction accuracy (backlog)
 - [ ] Live hearing audio → text with whisper.cpp
