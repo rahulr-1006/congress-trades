@@ -89,8 +89,9 @@ CREATE TABLE IF NOT EXISTS filings (
     filing_date    TEXT NOT NULL
 );
 -- One row per PTR PDF processed. status is "ok" or why it has no transactions ("no text
--- layer" for scanned paper filings, "http 404"). Transient failures are not recorded, so
--- the next run retries them.
+-- layer" for scanned paper filings, "http 404"), plus any count of table rows that did not
+-- parse ("ok (1 unparsed row)"). Transient failures are not recorded, so the next run
+-- retries them.
 CREATE TABLE IF NOT EXISTS ptr_documents (
     doc_id       TEXT PRIMARY KEY,
     status       TEXT NOT NULL,

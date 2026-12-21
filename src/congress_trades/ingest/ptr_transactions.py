@@ -12,7 +12,9 @@ cells that wrap interleave with their neighbours: a wrapped amount ("$15,001 -" 
 row. Positions are unambiguous:
 
 - Column boundaries come from the header row ("Owner", "Asset", "Transaction", ...),
-  which repeats on every page.
+  which repeats on every page. Rows start below the header's last line ("$200?").
+- The table ends at the first left-margin line after it: the asset-type footnote or, when
+  a filing has none, the next section heading or the certification.
 - A row starts at its transaction-type cell (P, S, S (partial), E). The owner code and the
   first line of the asset share that baseline; wrapped lines sit below it, above the
   next row.
@@ -40,7 +42,14 @@ OWNERS = {"SP": "spouse", "JT": "joint", "DC": "dependent child"}
 # topmost one is the transaction date.
 HEADER = {"Owner": "owner", "Asset": "asset", "Transaction": "tx_type", "Date": "tx_date",
           "Notification": "notified_on", "Amount": "amount", "Cap.": "cap_gains"}
-TABLE_END = "* For the complete list"  # footnote right after the table
+# Header lines under the labels ("Type", "Date", "Gains >", "$200?"). pypdf may draw
+# "Gains > $200?" as one run, so tail lines are matched by content.
+_HEADER_TAIL = ("Type", "Date", "Gains", "$200?")
+_HEADER_DEPTH = 30.0  # the tail lines sit within ~23pt below the labels; rows start ~44pt
+# Left-margin text after the table: the asset-type footnote, then the section headings
+# (Investment Vehicle Details, Initial Public Offerings, Certification and Signature).
+TABLE_END = ("* For the complete list", "I V D", "I P O", "C S", "I CERTIFY",
+             "Digitally Signed")
 _X_SLACK = 3.0  # cells start a point or two left of their header label
 _Y_SLACK = 2.0  # baseline jitter within one line
 
@@ -101,7 +110,7 @@ def pdf_fragments(pdf: bytes) -> list[Fragment]:
 
 
 def has_text_layer(frags: list[Fragment]) -> bool:
-    return any(f.text == "$200?" for f in frags)  # last line of the e-filed table header
+    return any("$200?" in f.text for f in frags)  # last line of the e-filed table header
 
 
 @dataclass
@@ -118,8 +127,11 @@ class _Row:
         return " ".join(" ".join(f.text for f in ordered).split())
 
 
-def _columns(page_frags: list[Fragment]) -> list[tuple[float, str]] | None:
-    """(left x, column) for the page's table header, left to right; None if no table."""
+def _header(page_frags: list[Fragment]) -> tuple[list[tuple[float, str]], float] | None:
+    """(columns, y rows start below) for the page's table header; None if no table.
+
+    Columns are (left x, column), left to right.
+    """
     found: dict[str, Fragment] = {}
     for f in page_frags:
         col = HEADER.get(f.text)
@@ -127,7 +139,13 @@ def _columns(page_frags: list[Fragment]) -> list[tuple[float, str]] | None:
             found[col] = f
     if len(found) < len(HEADER):
         return None
-    return sorted((f.x - _X_SLACK, col) for col, f in found.items())
+    labels_y = max(f.y for f in found.values())
+    # No tail line at all (a header cut short) falls back to the label row itself.
+    header_ys = [f.y for f in page_frags
+                 if labels_y - _HEADER_DEPTH < f.y <= labels_y + _Y_SLACK
+                 and (f.text in HEADER or any(w in f.text for w in _HEADER_TAIL))]
+    columns = sorted((f.x - _X_SLACK, col) for col, f in found.items())
+    return columns, min(header_ys) - _Y_SLACK
 
 
 def _column_at(columns: list[tuple[float, str]], x: float) -> str | None:
@@ -145,11 +163,13 @@ def _table_rows(frags: list[Fragment]) -> list[_Row]:
     tables = []  # (columns, table body, whether the table ends here) per page with a table
     for n in sorted(pages):
         page = pages[n]
-        columns = _columns(page)
-        if columns is None:
+        header = _header(page)
+        if header is None:
             continue
-        top = min(f.y for f in page if f.text == "$200?") - _Y_SLACK
-        ends = [f.y for f in page if f.text.startswith(TABLE_END)]
+        columns, top = header
+        # Only left-margin text ends the table, so an asset named "I P O..." never does.
+        ends = [f.y for f in page if f.y < top and _column_at(columns, f.x) is None
+                and " ".join(f.text.split()).startswith(TABLE_END)]
         bottom = max(ends) + _Y_SLACK if ends else float("-inf")
         body = [f for f in page if bottom < f.y < top and not f.text.startswith("Filing ID #")]
         tables.append((columns, body, bool(ends)))
@@ -181,7 +201,7 @@ def _table_rows(frags: list[Fragment]) -> list[_Row]:
                 rows[-1].add(col, f)
         rows.extend(page_rows)
         if table_ends:
-            break  # nothing after the footnote is part of the table
+            break  # nothing after the table's end is part of it
     return rows
 
 
@@ -221,22 +241,38 @@ def _transaction(doc_id: str, seq: int, row: _Row) -> Transaction | None:
     )
 
 
-def parse_fragments(doc_id: str, frags: list[Fragment]) -> list[Transaction]:
-    """Transactions in a PTR's positioned text, in filing order."""
+def _parse(doc_id: str, frags: list[Fragment]) -> tuple[list[Transaction], int]:
+    """(transactions in filing order, number of table rows that did not parse)."""
     out: list[Transaction] = []
+    unparsed = 0
     for row in _table_rows(frags):
         if tx := _transaction(doc_id, len(out), row):
             out.append(tx)
-    return out
+        else:
+            unparsed += 1
+    return out, unparsed
+
+
+def parse_fragments(doc_id: str, frags: list[Fragment]) -> list[Transaction]:
+    """Transactions in a PTR's positioned text, in filing order."""
+    return _parse(doc_id, frags)[0]
 
 
 def read_pdf(doc_id: str, pdf: bytes) -> tuple[str, list[Transaction]]:
-    """(status, transactions) for one PTR PDF; status is "ok" only when rows were found."""
+    """(status, transactions) for one PTR PDF.
+
+    Status starts with "ok" only when rows were found. A processed filing is never re-read,
+    so rows that did not parse are counted in it, e.g. "ok (1 unparsed row)", to keep the
+    loss findable.
+    """
     frags = pdf_fragments(pdf)
     if not has_text_layer(frags):
         return NO_TEXT, []
-    txs = parse_fragments(doc_id, frags)
-    return ("ok" if txs else "no transactions"), txs
+    txs, unparsed = _parse(doc_id, frags)
+    status = "ok" if txs else "no transactions"
+    if unparsed:
+        status += f" ({unparsed} unparsed row{'s' if unparsed > 1 else ''})"
+    return status, txs
 
 
 def fetch_pdf(year: int, doc_id: str) -> bytes:
