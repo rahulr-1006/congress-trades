@@ -196,6 +196,59 @@ class MentionIndex:
         return prev_is_name or next_is_name
 
 
+class NameResolver:
+    """Whole company name -> ticker, for names a model wrote out ("The Coca-Cola Company").
+
+    Unlike ``MentionIndex`` it never searches running text, so everyday words that are also
+    companies (Target, Visa) are safe to resolve. Spacing and corporate suffixes are ignored
+    ("JPMorgan Chase & Co." = "JP Morgan Chase"), and a trailing descriptor may be left off
+    ("Mondelez" = "Mondelez International") when only one listing fits. Anything else that is
+    not a current listing resolves to None, which drops invented companies.
+
+    ``clean_name`` is left alone on purpose: ``MentionIndex`` depends on it, and the
+    pre-registered tests depend on ``MentionIndex``.
+    """
+
+    DESCRIPTORS = ("international", "technologies", "industries", "brands", "laboratories",
+                   "pharmaceuticals", "motor", "motors", "platforms", "de nemours")
+    ALIASES = {**ALIASES, "alphabet": "GOOGL",
+               # Former names that models still use.
+               "raytheon technologies": "RTX", "westlake chemical": "WLK"}
+
+    def __init__(self, listings: Iterable[Listing]):
+        self.index: dict[str, str] = {}
+        short: dict[str, set[str]] = {}  # name without its descriptor -> full keys
+        for lst in listings:
+            name = self.clean(lst.name)
+            key = self._squash(name)
+            if not key:
+                continue
+            if key not in self.index or len(lst.symbol) < len(self.index[key]):
+                self.index[key] = lst.symbol
+            for d in self.DESCRIPTORS:
+                if name.endswith(f" {d}"):
+                    short.setdefault(self._squash(name.removesuffix(d)), set()).add(key)
+        for key, full in short.items():
+            if len(full) == 1:
+                self.index.setdefault(key, self.index[next(iter(full))])
+        self.index.update({self._squash(a): sym for a, sym in self.ALIASES.items()})
+
+    @staticmethod
+    def clean(company: str) -> str:
+        """'Merck & Company, Inc. Common Stock (new)' -> 'merck'."""
+        name = clean_name(re.sub(r"\([^)]*\)", " ", company))
+        while name.endswith((" &", " and")):
+            name = clean_name(name.rsplit(" ", 1)[0])
+        return name
+
+    @staticmethod
+    def _squash(name: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", name)
+
+    def find(self, company: str) -> str | None:
+        return self.index.get(self._squash(self.clean(company)))
+
+
 def speaker_surnames(speakers: Iterable[str]) -> set[str]:
     """'Mr. Rogers', 'Chairman Rogers' -> {'rogers'}."""
     return {sp.split()[-1].lower() for sp in speakers if sp}

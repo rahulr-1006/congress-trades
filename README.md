@@ -81,8 +81,8 @@ Data sources are all public: GovInfo content/sitemap endpoints, Nasdaq Trader li
 public chart endpoint for prices, the Ken French Data Library for factors, and the House Clerk
 for PTRs.
 
-Optional extras: `pdf` (pypdf, for `ptr transactions`), `llm` (llama-cpp-python), `train`
-(mlx-lm, macOS only).
+Optional extras: `pdf` (pypdf, for `ptr transactions`), `llm` (llama-cpp-python), `audio`
+(pywhispercpp, for `hearings listen`), `train` (mlx-lm, macOS only).
 
 ### Run the local model
 
@@ -123,6 +123,44 @@ ln -s <that path> models/llama-3.1-8b-instruct-q4_k_m.gguf
 **Swapping things:** pass a different `--model`, edit `src/congress_trades/llm/prompts/*.md`,
 or register a new `TaskSpec` in `llm/tasks.py`. The engine interface is just
 `chat(system, user) -> str`, which is how the tests run without weights.
+
+### Same-day signals from hearing audio
+
+GovInfo transcripts lag by months, so `hearings listen` transcribes a recording or a public
+live stream with a local Whisper model. It needs ffmpeg, the `audio` extra and a ggml model
+such as [`ggml-small.en.bin`](https://huggingface.co/ggerganov/whisper.cpp):
+
+```bash
+congress-trades hearings listen <file or stream URL> --asr-model models/ggml-small.en.bin \
+    --title "Food additives" --committee "Energy and Commerce" --chamber HOUSE
+```
+
+Whisper doesn't identify speakers. These hearings get `LIVE-` IDs and are evaluated only with
+`--split live`, so they never mix with the GovInfo dev and holdout samples.
+
+### Companies nobody named
+
+A ban on a sweetener matters to soft-drink makers even if no one says "Coca-Cola". The
+`exposure` task asks the model for the product or chemical, the companies it reaches, how, and
+in which direction:
+
+```bash
+congress-trades extract <package_id> --tasks exposure --model models/<file>.gguf
+congress-trades validate --scorer exposure --model <file>.gguf
+```
+
+A keyword filter for policy actions picks the statements, and each company must match a current
+listing. The *link* itself is the model's own knowledge and is not verified; the stated mechanism
+is kept in the audit log for review.
+
+### Against members' own trades
+
+```bash
+congress-trades compare --scorer exposure --model <file>.gguf --window 30
+```
+
+This reports how often signals point the way House members traded the same stock (against
+shuffled directions), and returns after the hearing, after the trade, and after its disclosure.
 
 ### Other commands
 
@@ -202,8 +240,9 @@ Qwen2.5 14B Q4_K_M      565   101        -28.5%  -1.32                0.900    n
 
 The pass bar was alpha > 0, NW t > 2 **and** direction-shuffle p < 0.05. Both models fail. The
 shuffle p values show the LLM's bullish/bearish call adds nothing beyond which companies were
-mentioned. Because the primary test failed on dev, the holdout was not spent on it; it is
-reserved for one pre-registered contrarian test. Details:
+mentioned. Because the primary test failed on dev, the holdout was not spent on it. It was used
+once, for a pre-registered contrarian test (long the bearish calls, short the bullish ones),
+which also failed: -29.1%/yr net, NW t -2.53, direction-shuffle p 0.984. Details:
 [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md#2026-12-05-primary-test-llm_v0-dev-split-fails).
 
 Engineering results recorded in [docs/FINETUNING.md](docs/FINETUNING.md) and the commit log:
@@ -216,7 +255,7 @@ Engineering results recorded in [docs/FINETUNING.md](docs/FINETUNING.md) and the
 ## Limitations
 
 - **Transcript lag.** Transcripts are published months after hearings, so a real-time version
-  would need live audio → text (not built).
+  needs live audio → text (`hearings listen`, not yet evaluated).
 - **Survivorship bias.** The ticker universe is current listings, so delisted names never
   enter.
 - **No gold labels yet.** Student models are scored on agreement with the teacher, not
@@ -236,8 +275,13 @@ Engineering results recorded in [docs/FINETUNING.md](docs/FINETUNING.md) and the
 - [x] Pre-registered primary backtest (Llama 3.1 8B + Qwen2.5 14B): no edge
 - [ ] Student/quantization matrix (accuracy vs. latency vs. memory)
 - [ ] Hand-labeled gold set for extraction accuracy
-- [ ] Live hearing audio → text with whisper.cpp
-- [ ] Cross-reference hearing signals with members' own PTR trades
+- [x] Live hearing audio → text with whisper.cpp
+- [x] Indirect exposure task: policy action → product → companies nobody named
+- [x] Cross-reference hearing signals with members' own PTR trades (`compare`)
+- [x] Pre-registered contrarian holdout test: failed
+- [ ] Pre-register the exposure test on hearings held after registration, then run it
+- [ ] Verify exposure links against company filings (10-K text)
+- [ ] Senate trade disclosures
 
 ## Development
 

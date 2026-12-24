@@ -29,7 +29,7 @@ def decision_date(h: Hearing, timing: str) -> date | None:
     return h.held_on if timing == "held" else h.published_on
 
 
-def _surnames_by_hearing(items: list[tuple[Hearing, Statement]]) -> dict[str, set[str]]:
+def surnames_by_hearing(items: list[tuple[Hearing, Statement]]) -> dict[str, set[str]]:
     speakers: dict[str, set[str]] = {}
     for h, st in items:
         speakers.setdefault(h.package_id, set()).add(st.speaker)
@@ -40,7 +40,7 @@ def mention_baseline(
     items: Iterable[tuple[Hearing, Statement]], index: MentionIndex, timing: str
 ) -> list[Event]:
     items = list(items)
-    names = _surnames_by_hearing(items)
+    names = surnames_by_hearing(items)
     events, seen = [], set()
     for h, st in items:
         d = decision_date(h, timing)
@@ -69,7 +69,7 @@ def llm_v0(
     sentiment_threshold: float = 0.5,
 ) -> list[Event]:
     items = list(items)
-    names = _surnames_by_hearing(items)
+    names = surnames_by_hearing(items)
     # (hearing, ticker) -> [net direction, decision date, source of first statement]
     net: dict[tuple[str, str], list] = {}
     for h, st in items:

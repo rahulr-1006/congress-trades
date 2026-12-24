@@ -14,15 +14,16 @@ from http.client import HTTPException
 from pathlib import Path
 
 from .analysis import most_active
-from .backtest import report, splits
+from .backtest import member_trades, report, splits
 from .backtest.event_study import HORIZONS, run_event_study
+from .ingest import audio, house_ptr, ptr_transactions
 from .ingest import hearings as src
-from .ingest import house_ptr, ptr_transactions
 from .ingest.people import resolve_speakers, with_presiding
 from .market import tickers as tk
 from .market.factors import load_factors
 from .market.loader import load_prices
-from .signals import scoring
+from .models import Hearing
+from .signals import exposure, scoring
 from .store import Store
 
 DEFAULT_DB = Path("data/congress.db")
@@ -184,6 +185,38 @@ def _hearings_speakers(args, store: Store) -> int:
     return 0
 
 
+def _hearings_listen(args, store: Store) -> int:
+    """Transcribe a recording or live stream, saving each statement as it completes."""
+    pid = audio.live_package_id(args.title, args.date)
+    if store.has_hearing(pid):
+        # Model outputs are keyed by statement number, so new text must not reuse the ID.
+        print(f"{pid} is already stored; use a different --title.")
+        return 1
+    engine = audio.WhisperEngine(args.asr_model)
+    # Broadcast live, so the words were public on the day they were spoken.
+    hearing = Hearing(pid, args.title, args.committee, args.chamber, args.congress,
+                      args.date, args.date)
+    done = []
+    chunks = audio.audio_chunks(args.source, args.chunk_seconds,
+                                args.max_minutes and args.max_minutes * 60)
+    try:
+        for st in audio.transcribe(pid, chunks, engine.transcribe):
+            done.append(st)
+            store.save_hearing(hearing, done, "\n\n".join(s.text for s in done))
+            print(f"[{st.seq:>3}] {st.text}", flush=True)
+    except KeyboardInterrupt:
+        print("Stopped; the statements above are saved.")
+    except RuntimeError as e:
+        print(f"error: {e}")
+        return 1
+    if not done:
+        print("No speech found.")
+        return 1
+    print(f"saved {pid}  {len(done)} statements. Next: congress-trades extract {pid} "
+          f"--tasks exposure --model <file>.gguf")
+    return 0
+
+
 def _hearings_list(args, store: Store) -> int:
     for h in store.hearings():
         n = len(store.statements(h.package_id))
@@ -232,12 +265,17 @@ def _prices(args, store: Store) -> int:
 
 # ---------------------------------------------------------------- LLM
 def _extract(args, store: Store) -> int:
-    from .llm import LlamaCppEngine, run_task
+    from .llm import LlamaCppEngine, run_task, trace_exposure
 
     pids = [h.package_id for h in store.hearings()] if args.package_id == "all" else [
         args.package_id]
     index = _mention_index(store) if args.prefilter else None
-    engine = LlamaCppEngine(str(args.model))
+    # The grammar shortcut can abort the process on the exposure prompts (seen with Qwen2.5),
+    # so those runs use the slower stock sampler.
+    traces = exposure.TASK in args.tasks
+    engine = (LlamaCppEngine(str(args.model), grammar_prefilter_p=0) if traces
+              else LlamaCppEngine(str(args.model)))
+    resolver = tk.NameResolver(store.listings()) if traces else None
     model_id = args.model.name
     for pid in pids:
         hearing = store.hearing(pid)
@@ -245,22 +283,31 @@ def _extract(args, store: Store) -> int:
             print(f"{pid} not stored; run `hearings fetch {pid}` first.")
             return 1
         stmts = store.statements(pid, min_chars=args.min_chars)
+        wanted = {task: stmts for task in args.tasks}
         if index:
             names = tk.speaker_surnames(s.speaker for s in store.statements(pid))
-            stmts = [s for s in stmts if index.find(s.text, names)]
+            named = [s for s in stmts if index.find(s.text, names)]
+            # Exposure looks for companies nobody named, so it has its own filter.
+            wanted = {task: [s for s in stmts if exposure.topics(s.text)]
+                      if task == exposure.TASK else named for task in args.tasks}
+        wanted = {task: {s.seq for s in sts[: args.limit]} for task, sts in wanted.items()}
+        stmts = [s for s in stmts if any(s.seq in seqs for seqs in wanted.values())]
         print(f"{pid}: {len(stmts)} statements to process")
-        for st in stmts[: args.limit]:
+        for st in stmts:
             for task in args.tasks:
-                if store.has_output(st, task, model_id):
+                if st.seq not in wanted[task] or store.has_output(st, task, model_id):
                     continue
                 t0 = time.perf_counter()
                 try:
-                    out = run_task(engine, task, hearing, st)
+                    if task == exposure.TASK:
+                        out, usage = trace_exposure(engine, hearing, st, resolver.find)
+                    else:
+                        out, usage = run_task(engine, task, hearing, st), engine.last_usage
                 except ValueError as e:
                     print(f"[{st.seq:>3}] {task}: invalid output ({e})")
                     continue
                 ms = (time.perf_counter() - t0) * 1000
-                store.log_output(st, task, model_id, out, ms, engine.last_usage)
+                store.log_output(st, task, model_id, out, ms, usage)
                 print(f"[{st.seq:>3}] {st.speaker:<18} {task:<9} {ms:>6.0f}ms {out}")
     return 0
 
@@ -286,20 +333,85 @@ def _latency(args, store: Store) -> int:
 
 
 # ---------------------------------------------------------------- validation
-def _validate(args, store: Store) -> int:
-    dev, holdout = splits.split(store.hearings())
-    pool = {"dev": dev, "holdout": holdout, "all": dev + holdout}[args.split]
+def _hearing_pool(args, store: Store) -> list[Hearing]:
+    """Hearings to evaluate. Live transcripts never mix with GovInfo ones: the same hearing
+    could count twice, and the pre-registered samples are defined on GovInfo transcripts."""
+    if args.split == "live":
+        return [h for h in store.hearings() if audio.is_live(h.package_id)]
+    dev, holdout = splits.split(
+        h for h in store.hearings() if not audio.is_live(h.package_id))
     if args.split != "dev":
         print("WARNING: evaluating on the holdout set. Don't tune on what you see here.\n")
+    return {"dev": dev, "holdout": holdout, "all": dev + holdout}[args.split]
+
+
+def _event_source(args, store: Store, pool: list[Hearing]) -> Callable[[str], list]:
+    """timing -> events for the chosen scorer."""
     items = [(h, st) for h in pool for st in store.statements(h.package_id)]
     index = _mention_index(store)
-    outputs = store.outputs(args.model) if args.scorer == "llm" else {}
+    outputs = store.outputs(args.model) if args.scorer != "baseline" else {}
+    if args.scorer == "baseline":
+        return lambda timing: scoring.mention_baseline(items, index, timing)
+    if args.scorer == "exposure":
+        resolver = tk.NameResolver(store.listings())
+        if lost := exposure.unresolved(items, outputs):
+            top = ", ".join(f"{name} ({n})" for name, n in lost.most_common(10))
+            print(f"no listing found for {len(lost)} company names, most often: {top}\n")
+        return lambda timing: exposure.exposure_v0(items, outputs, index, resolver, timing)
+    return lambda timing: scoring.llm_v0(items, outputs, index, timing, args.sentiment_threshold)
+
+
+def _compare(args, store: Store) -> int:
+    """Hearing signals next to members' own trades in the same stocks."""
+    pool = _hearing_pool(args, store)
+    events = _event_source(args, store, pool)(args.timing)
+    if not events:
+        print("No events generated. (LLM scorers need `extract` outputs for these hearings.)")
+        return 1
+    trades = member_trades.member_trades(store.ptr_transactions(), store.filings())
+    if not trades:
+        print("No member trades stored. Run `ptr ingest` and `ptr transactions` first.")
+        return 1
+    lo = min(e.decision_date for e in events)
+    hi = max(e.decision_date for e in events)
+    print(f"scorer={args.scorer} timing={args.timing} split={args.split} hearings={len(pool)} "
+          f"events={len(events)} ({lo} to {hi})")
+    print(f"House trades stored: {len(trades)} "
+          f"({trades[0].traded_on} to {trades[-1].traded_on}); no Senate trades\n")
+    matches = member_trades.match(events, trades, args.window)
+    print(f"{len(matches)} of {len(events)} signals have a member trade in the same stock "
+          f"within {args.window} days")
+    result = member_trades.agreement(matches, args.placebo, args.seed)
+    if result is None:
+        print("No signal has a clear net buy or sell by members, so there is nothing to compare.")
+        return 0
+    n = sum(m.net_side != 0 for m in matches)
+    chance = sum(result.null) / len(result.null) if result.null else float("nan")
+    print(f"agreement: {result.observed:.0%} of {n} signals point the way members traded "
+          f"(shuffled directions: {chance:.0%}, p {result.p:.3f})\n")
+
+    followed = member_trades.trade_events(matches)
+    studies = [("Hearing signal, all events", events),
+               ("Hearing signal, events with a member trade", [m.event for m in matches]),
+               ("Following the member, from the trade date (not public yet)", followed["traded"]),
+               ("Following the member, from the disclosure date", followed["disclosed"])]
+    every = [e for _, evs in studies for e in evs]
+    lo = min(e.decision_date for e in every) - timedelta(days=7)
+    hi = min(max(e.decision_date for e in every)
+             + timedelta(days=max(HORIZONS) * 7 // 5 + 14), date.today())
+    bench = load_prices(store, args.benchmark, lo, hi)
+    prices = {t: load_prices(store, t, lo, hi) for t in sorted({e.ticker for e in every})}
+    for title, evs in studies:
+        print(f"{title}\n{report.event_table(run_event_study(evs, prices, bench))}\n")
+    return 0
+
+
+def _validate(args, store: Store) -> int:
+    pool = _hearing_pool(args, store)
+    source = _event_source(args, store, pool)
 
     def events_for(timing: str) -> list:
-        if args.scorer == "baseline":
-            evs = scoring.mention_baseline(items, index, timing)
-        else:
-            evs = scoring.llm_v0(items, outputs, index, timing, args.sentiment_threshold)
+        evs = source(timing)
         return scoring.invert(evs) if args.contrarian else evs
 
     timings = ["held", "published"] if args.grid else [args.timing]
@@ -507,6 +619,18 @@ def _ptr_top(args, store: Store) -> int:
     return 0
 
 
+def _signal_args(p: argparse.ArgumentParser) -> None:
+    """Options that pick which signals to evaluate, shared by `validate` and `compare`."""
+    p.add_argument("--scorer", choices=["baseline", "llm", "exposure"], default="baseline",
+                   help="exposure = companies a policy action reaches without being named")
+    p.add_argument("--timing", choices=["held", "published"], default="published")
+    p.add_argument("--split", choices=["dev", "holdout", "all", "live"], default="dev",
+                   help="live = only hearings transcribed with `hearings listen`")
+    p.add_argument("--model", default=None, help="Filter LLM outputs to this model file name")
+    p.add_argument("--benchmark", default="SPY")
+    p.add_argument("--sentiment-threshold", type=float, default=0.5)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="congress-trades",
@@ -538,6 +662,18 @@ def build_parser() -> argparse.ArgumentParser:
     spk = hp.add_parser("speakers", help="Who each speaker in a hearing is")
     spk.add_argument("package_id")
     spk.set_defaults(func=_hearings_speakers)
+    li = hp.add_parser("listen", help="Transcribe a hearing recording or live stream (Whisper)")
+    li.add_argument("source", help="Audio/video file, or a stream URL that ffmpeg can open")
+    li.add_argument("--asr-model", type=Path, required=True, help="Path to a ggml Whisper model")
+    li.add_argument("--title", required=True)
+    li.add_argument("--committee", required=True)
+    li.add_argument("--chamber", choices=["HOUSE", "SENATE"], required=True)
+    li.add_argument("--congress", type=int, default=119)
+    li.add_argument("--date", type=iso, default=date.today(),
+                    help="Date the hearing was held (default: today)")
+    li.add_argument("--chunk-seconds", type=int, default=30)
+    li.add_argument("--max-minutes", type=int, default=None)
+    li.set_defaults(func=_hearings_listen)
     hp.add_parser("list", help="List stored hearings").set_defaults(func=_hearings_list)
 
     tp = sub.add_parser("tickers", help="US-listed ticker universe").add_subparsers(
@@ -568,12 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
         func=_latency)
 
     v = sub.add_parser("validate", help="Event-study backtest of signals vs. a benchmark")
-    v.add_argument("--scorer", choices=["baseline", "llm"], default="baseline")
-    v.add_argument("--timing", choices=["held", "published"], default="published")
-    v.add_argument("--split", choices=["dev", "holdout", "all"], default="dev")
-    v.add_argument("--model", default=None, help="Filter LLM outputs to this model file name")
-    v.add_argument("--benchmark", default="SPY")
-    v.add_argument("--sentiment-threshold", type=float, default=0.5)
+    _signal_args(v)
     v.add_argument("--method", choices=["ctp", "event"], default="ctp",
                    help="ctp = calendar-time portfolio + 4-factor alpha (primary); "
                         "event = per-event CAR table")
@@ -589,6 +720,14 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--grid", action="store_true",
                    help="Secondary grid: held/published × hold 1/5/20 × legs, Holm-adjusted")
     v.set_defaults(func=_validate)
+
+    cmp = sub.add_parser("compare", help="Compare hearing signals with members' own trades")
+    _signal_args(cmp)
+    cmp.add_argument("--window", type=int, default=30,
+                     help="Calendar days between hearing and trade (default: %(default)s)")
+    cmp.add_argument("--placebo", type=int, default=500, metavar="N", help="Shuffle reps")
+    cmp.add_argument("--seed", type=int, default=0)
+    cmp.set_defaults(func=_compare)
 
     dp = sub.add_parser("distill", help="Teacher labeling + student fine-tuning").add_subparsers(
         dest="action", required=True)

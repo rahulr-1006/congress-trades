@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exposure review</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f7f7f5; --card:#fff; --ink:#1d1f21; --soft:#62676c;
+    --line:#d9dbd8; --mark:#fff0b3; --good:#1a7f4b; --bad:#b3372f; --unsure:#7a6420; --focus:#2b62c4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181a; --card:#1f2224; --ink:#e8e9e7;
+    --soft:#a2a8ad; --line:#373b3e; --mark:#5a4b12; --good:#4cb981; --bad:#ec7a70; --unsure:#d3b657; --focus:#7ba6f5; } }
+  * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.55 system-ui, sans-serif }
+  header { position:sticky; top:0; background:var(--bg); border-bottom:1px solid var(--line); z-index:1 }
+  .bar, main { max-width:820px; margin:auto; padding:12px 20px }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap } .bar strong { margin-right:auto }
+  h1 { font-size:1.15rem; margin:0 0 4px; text-wrap:balance } h2 { font-size:1rem; margin:22px 0 8px }
+  .soft { color:var(--soft); font-size:.9rem }
+  .text { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px;
+    max-height:340px; overflow:auto; margin:12px 0 }
+  mark { background:var(--mark); color:inherit; padding:0 2px }
+  .q { border-top:1px solid var(--line); padding:12px 0 } .q p { margin:0 0 8px }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0 } .row > span { min-width:12.5em }
+  button { font:inherit; padding:5px 12px; border:1px solid var(--line); border-radius:6px;
+    background:var(--card); color:var(--ink); cursor:pointer }
+  button:focus-visible, textarea:focus-visible { outline:2px solid var(--focus); outline-offset:1px }
+  button[aria-pressed=true] { color:var(--card); font-weight:600 }
+  button[aria-pressed=true][data-v=yes] { background:var(--good); border-color:var(--good) }
+  button[aria-pressed=true][data-v=no] { background:var(--bad); border-color:var(--bad) }
+  button[aria-pressed=true][data-v=unsure] { background:var(--unsure); border-color:var(--unsure) }
+  textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px;
+    background:var(--card); color:var(--ink) }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <strong id="progress"></strong>
+  <button id="prev">Previous</button><button id="next">Next</button>
+  <button id="todo">Next unfinished</button><button id="save">Save answers</button>
+</div></header>
+<main id="main"></main>
+<script>
+const ITEMS = /*DATA*/[];
+const KEY = "exposure-review-v1";
+const WORDS = /\b(PFAS|PFOA|glyphosate|pesticides?|herbicides?|ethylene oxide|asbestos|formaldehyde|vinyl chloride|chlorpyrifos|paraquat|refrigerants?|HFCs?|plastics?|electric vehicles?|EVs|lithium|batter(?:y|ies)|critical minerals?|rare earths?|cobalt)\b/gi;
+const ACTIONS = { restrict:"restrict it", support:"support it", restrict_imports:"restrict imports of it", none:"no action" };
+let answers = {}, at = 0;
+try { answers = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* private window */ }
+
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const mine = item => answers[item.id] ??= {};
+const questions = item => item.policy_signal
+  ? ["action", ...item.exposures.flatMap((_, i) => [`link${i}`, `dir${i}`])] : ["none"];
+// The up/down question only applies when the link itself is right.
+const needed = item => questions(item).filter(q => !q.startsWith("dir") || (answers[item.id] || {})["link" + q.slice(3)] === "yes");
+const done = item => needed(item).every(q => (answers[item.id] || {})[q]);
+const store = () => { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch { /* Save still works */ } };
+
+function choice(item, key, label) {
+  const row = el("div", { className: "row" }, el("span", { textContent: label }));
+  row.setAttribute("role", "group"); row.setAttribute("aria-label", label);
+  for (const [v, t] of [["yes", "Right"], ["no", "Wrong"], ["unsure", "Not sure"]]) {
+    const b = el("button", { textContent: t, onclick: () => {
+      const y = scrollY; mine(item)[key] = mine(item)[key] === v ? undefined : v; store(); show(); scrollTo(0, y);
+      document.querySelector(`[data-k="${key}"][data-v="${v}"]`)?.focus({ preventScroll: true }); } });
+    b.dataset.k = key; b.dataset.v = v; b.setAttribute("aria-pressed", mine(item)[key] === v); row.append(b);
+  }
+  return row;
+}
+function highlighted(text) {
+  const box = el("div", { className: "text", tabIndex: 0 }); let last = 0;
+  for (const m of text.matchAll(WORDS)) { box.append(text.slice(last, m.index), el("mark", { textContent: m[0] })); last = m.index + m[0].length; }
+  box.append(text.slice(last)); return box;
+}
+function show() {
+  const main = document.getElementById("main"), item = ITEMS[at];
+  document.getElementById("progress").textContent = ITEMS.length ? `${at + 1} of ${ITEMS.length} · ${ITEMS.filter(done).length} finished` : "Nothing to review";
+  if (!item) return;
+  const parts = [el("h1", { textContent: item.title }), el("div", { className: "soft", textContent: `${item.date} · ${item.speaker} · ${item.id}` }), highlighted(item.text), el("h2", { textContent: "What the model said" })];
+  if (!item.policy_signal) {
+    parts.push(el("div", { className: "q" }, el("p", { textContent: "Nobody is affected: no concrete government action on a specific product or material." }), choice(item, "none", "Is “nobody” right?")));
+  } else {
+    parts.push(el("div", { className: "q" }, el("p", { textContent: item.summary }), choice(item, "action", `${item.subject}: ${ACTIONS[item.action]}`)));
+    item.exposures.forEach((x, i) => {
+      const q = el("div", { className: "q" }, el("p", {}, el("strong", { textContent: `${x.company} (${x.ticker || "no ticker"})` }), ` ${x.mechanism}`), choice(item, `link${i}`, `Really a ${x.link}?`));
+      if (mine(item)[`link${i}`] === "yes") q.append(choice(item, `dir${i}`, `Stock effect: ${x.direction === "positive" ? "up" : "down"}`));
+      parts.push(q);
+    });
+    if (!item.exposures.length) parts.push(el("p", { className: "soft", textContent: "It named no listed company for this action." }));
+    const out = [...item.rejected.map(r => r.company), ...item.unlisted];
+    if (out.length) parts.push(el("p", { className: "soft", textContent: `Considered but left out: ${out.join(", ")}` }));
+  }
+  const note = el("textarea", { rows: 2, value: mine(item).missed || "", oninput: e => { mine(item).missed = e.target.value; store(); } });
+  note.id = "missed";
+  parts.push(el("h2", {}, el("label", { htmlFor: "missed", textContent: "Companies it missed, or notes (optional)" })), note);
+  main.replaceChildren(...parts);
+}
+const go = i => { if (i >= 0 && i < ITEMS.length) { at = i; show(); scrollTo(0, 0); } };
+document.getElementById("prev").onclick = () => go(at - 1);
+document.getElementById("next").onclick = () => go(at + 1);
+document.getElementById("todo").onclick = () => { for (let k = 1; k <= ITEMS.length; k++) { const i = (at + k) % ITEMS.length; if (!done(ITEMS[i])) return go(i); } };
+document.getElementById("save").onclick = () => {
+  const a = el("a", { download: "exposure-answers.json", href: URL.createObjectURL(new Blob([JSON.stringify(answers, null, 1)], { type: "application/json" })) });
+  a.click(); URL.revokeObjectURL(a.href);
+};
+show();
+</script>
+</body>
+</html>

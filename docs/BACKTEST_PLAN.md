@@ -259,3 +259,25 @@ over the following 20 trading days.
   spec, and each leg on its own.
 - If H2 fails or is inconclusive, the project is shelved. Intraday-reaction and member-holdings
   ideas go to the parking lot, not into another test on this data.
+
+### 2026-12-05: pre-registration 2 result, holdout. **Fails.**
+
+Run once, at commit `7006de9`: 521 hearings held 2024-01-10 to 2026-07-30, 683 events, no events
+lost to missing prices. Llama 3.1 8B labeled all 2,238 candidate statements. Factor data ends
+2026-09-30.
+
+| Test | Long − short days | α/yr gross | α/yr net | NW t | Direction-shuffle p | Random-date p | Pass |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Primary: contrarian, `held` | 224 | −24.2% | −29.1% | −2.53 | 0.984 | 0.976 | No |
+| Secondary: contrarian, `published` | 216 | +5.8% | +0.7% | 0.04 | 0.365 | 0.397 | n/a |
+
+**Legs, `held`, net:** long (bearish calls) −1.6%/yr, t −0.18; short (bullish calls) +29.7%/yr,
+t 3.01. The shorted stocks rose.
+
+**Reading:**
+- H2 is rejected. The sample was large enough to count (224 days, minimum 60).
+- The sign is the opposite of dev, where bearish calls outperformed. The effect found on dev did
+  not carry over.
+- This is **not** evidence that the uninverted signal works. That was not the registered
+  hypothesis, it had the opposite sign on dev, and it disappears with `published` timing.
+- The holdout is now spent. A new hypothesis needs hearings held after it is registered.

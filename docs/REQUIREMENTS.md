@@ -15,7 +15,7 @@ companies/sectors) before or as the market reacts.
 | Speaker → member (bioguide ID, party, state) or witness (title, affiliation), from MODS | ✅ `ingest/people.py` (~91% of statements on a 2023 sample) |
 | Committee, date, chamber | ✅ |
 | Topic tags | ⬜ (planned: LLM task) |
-| Live video/audio (C-SPAN, committee streams) → speech-to-text (whisper.cpp) for when transcripts lag | ⬜ |
+| Recorded or live audio → speech-to-text (whisper.cpp) for when transcripts lag | ✅ `ingest/audio.py`, optional `audio` extra + ffmpeg; no speaker labels |
 | House PTR filings index (who filed, when) | ✅ `ingest/house_ptr.py` |
 | House PTR transactions (ticker, side, amount, date, owner) | ✅ `ingest/ptr_transactions.py`, e-filed PDFs via the optional `pdf` extra (`pypdf`); scanned paper filings (~13%) are recorded as `no text layer`, not OCR'd |
 
@@ -27,6 +27,7 @@ companies/sectors) before or as the market reacts.
 | Entity extraction (companies, tickers, sectors) | ✅ `llm/prompts/entities.md` |
 | Sentiment / stance classification | ✅ `llm/prompts/sentiment.md` |
 | Policy / regulatory signal flagging + summary | ✅ `llm/prompts/signal.md` |
+| Indirect exposure: policy action → product → unnamed companies | ✅ `llm/prompts/exposure.md`, `signals/exposure.py`; links are not verified |
 | Prompt specs separate from inference engine | ✅ `llm/tasks.py` (`TaskSpec`) |
 
 ## 4. Signal generation
@@ -41,6 +42,7 @@ companies/sectors) before or as the market reacts.
 | --- | --- |
 | Historical hearings paired with historical prices | ✅ `hearings backfill`, `market/prices.py` |
 | Same pipeline live and in backtest; no lookahead | ✅ `backtest/event_study.py` |
+| Hearing signals vs. members' own trades (trade and disclosure dates) | ✅ `backtest/member_trades.py`, House only |
 | Returns, Sharpe, max drawdown, hit rate | ✅ `backtest/metrics.py` |
 
 ## 6. Infra / systems
