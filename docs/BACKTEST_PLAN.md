@@ -306,3 +306,21 @@ Same spec as the primary test (`published`, 20-day hold, ≥ 10 positions, net o
 - One event (Organon) is skipped because Yahoo no longer serves its price history.
 - The stored ticker list predates the fix that stopped "unit" from matching "United". United
   Airlines, UPS and others stay missing until the list is downloaded again.
+
+### 2026-12-24: late-entry fix, dev split (sensitivity check, not a new test)
+
+The backtest entered at a stock's first available price, however late. A company that listed years
+after the hearing was "bought" on its first trading day, up to 1,113 days after the decision. An
+event is now skipped if the stock has no price within 7 calendar days of the decision, and the
+report counts it as "not trading yet". The limit was not tuned; it is long enough for holiday
+weekends and short halts.
+
+| Dev split, `published`, 20 days, net | Late entries | α/yr net | NW t |
+| --- | --- | --- | --- |
+| Baseline, original matching | 25 | +7.8% → +9.4% | 1.15 → 1.46 |
+| Baseline, fixed matching | 26 | +8.6% → +10.3% | 1.28 → 1.63 |
+| Llama 3.1 8B, either matching | 0 | unchanged | unchanged |
+| Qwen2.5 14B, either matching | 1 | unchanged | unchanged |
+
+Still nothing reaches t > 2. The 1- and 5-day grids, the event table and the holdout were not
+rerun, so their recorded figures may include late entries.

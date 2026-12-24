@@ -75,6 +75,7 @@ def ctp_report(
         f"calendar-time portfolios: hold={hold}d, Carhart 4-factor, Newey-West lag={hold}, "
         f"cost={cost_bps:g} bps/side, days need >= {min_positions} positions per leg",
         f"skipped: {len(net.skipped_no_prices)} no price data (delisted?), "
+        f"{len(net.skipped_not_trading)} not trading yet, "
         f"{len(net.skipped_out_of_range)} too recent; "
         f"{_share(len(net.skipped_no_prices), len(events))} of events lost to survivorship",
         f"factor data ends {max(factors)}; later days are excluded from the regressions.",

@@ -442,6 +442,7 @@ def _validate(args, store: Store) -> int:
     if args.method == "event":
         res = run_event_study(events, prices, bench)
         print(f"skipped: {len(res.skipped_no_prices)} no price data (delisted?), "
+              f"{len(res.skipped_not_trading)} not trading yet, "
               f"{len(res.skipped_out_of_range)} too recent\n")
         print(report.event_table(res))
     else:

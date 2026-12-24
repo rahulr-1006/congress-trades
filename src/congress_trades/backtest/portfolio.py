@@ -9,7 +9,8 @@ the intercept is the alpha.
 
 Conventions:
 - Entry is the close of the first trading day strictly after the decision date (same rule
-  as ``event_study.abnormal_return``). A position earns daily returns for ``hold`` days
+  as ``event_study.abnormal_return``, including the skip if the stock isn't trading yet).
+  A position earns daily returns for ``hold`` days
   after entry, truncated if prices end first.
 - ``long`` is the portfolio of stocks bought. ``short`` is the portfolio of stocks *sold
   short*, as their raw returns, so a good short signal shows up as a *negative* short-leg
@@ -23,14 +24,13 @@ Conventions:
 
 from __future__ import annotations
 
-import bisect
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
 from ..market.factors import Factors
 from ..market.prices import PriceSeries
-from .event_study import Event
+from .event_study import Event, entry_index
 from .stats import Fit, ols
 
 TRADING_DAYS = 252
@@ -56,12 +56,13 @@ class CTResult:
     long_short: dict[date, float]
     skipped_no_prices: list[Event]
     skipped_out_of_range: list[Event]
+    skipped_not_trading: list[Event] = field(default_factory=list)
 
 
 def _position_returns(
-    days: list[date], px: PriceSeries, decision: date, hold: int, cost: float, direction: int
+    days: list[date], px: PriceSeries, i: int, hold: int, cost: float, direction: int
 ) -> list[tuple[date, float]] | None:
-    i = bisect.bisect_right(days, decision)  # entry day index
+    """Daily returns after entry on ``days[i]``."""
     last = min(i + hold, len(days) - 1)
     if last <= i:
         return None
@@ -88,7 +89,7 @@ def calendar_time(
     sums: dict[int, dict[date, float]] = {1: {}, -1: {}}
     counts: dict[int, dict[date, int]] = {1: {}, -1: {}}
     calendars: dict[str, list[date]] = {}
-    no_px, out_of_range = [], []
+    no_px, out_of_range, not_trading = [], [], []
     for ev in events:
         px = prices.get(ev.ticker)
         if not px:
@@ -96,8 +97,11 @@ def calendar_time(
             continue
         if ev.ticker not in calendars:  # same calendar rule as the event study
             calendars[ev.ticker] = sorted(d for d in px if d in benchmark)
-        rets = _position_returns(calendars[ev.ticker], px, ev.decision_date, hold, cost,
-                                 ev.direction)
+        entry = entry_index(calendars[ev.ticker], ev.decision_date)
+        if entry is None:
+            not_trading.append(ev)
+            continue
+        rets = _position_returns(calendars[ev.ticker], px, entry, hold, cost, ev.direction)
         if rets is None:
             out_of_range.append(ev)
             continue
@@ -112,7 +116,7 @@ def calendar_time(
 
     long, short = leg(1), leg(-1)
     ls = {d: long.returns[d] - short.returns[d] for d in long.returns if d in short.returns}
-    return CTResult(long, short, ls, no_px, out_of_range)
+    return CTResult(long, short, ls, no_px, out_of_range, not_trading)
 
 
 @dataclass(frozen=True)

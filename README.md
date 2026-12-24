@@ -225,8 +225,8 @@ long   809     36.4         +7.8%  1.15       1.04    0.79    18%          0.080
 **No significant edge.** Across the secondary grid (held/published × 1/5/20 days), every
 Holm-adjusted p is ≥ 0.89. The ≥ 10-position rule was added after seeing the data, so +7.8% is
 an upper bound. The Sharpe ratio was first published as 1.01, which ignored the risk-free rate.
-These figures predate the December 2026 company-matching fixes, which change the event counts but
-not the conclusion. Full tables, caveats and the amendment log are in
+These figures predate the December 2026 company-matching and late-entry fixes, which change the
+event counts but not the conclusion. Full tables, caveats and the amendment log are in
 [docs/BACKTEST_PLAN.md](docs/BACKTEST_PLAN.md).
 
 ### Primary test: LLM stance has no edge
