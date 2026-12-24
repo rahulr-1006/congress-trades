@@ -108,15 +108,14 @@ def test_direction_needs_the_policy_signal_flag():
 
 
 NAMES = MentionIndex([Listing("GOOGL", "Alphabet Inc. - Class A Common Stock", "Q"),
+                      Listing("GOOG", "Alphabet Inc. - Class C Capital Stock", "Q"),
                       Listing("META", "Meta Platforms, Inc. - Class A Common Stock", "Q")])
 
 
 @pytest.mark.parametrize("text, said, expected", [
     ("Google did this.", "GOOGL", "GOOGL"),
-    pytest.param("Google did this.", "GOOG", "GOOGL", marks=pytest.mark.xfail(
-        strict=True, reason="KNOWN BUG: grounding compares symbols, not companies")),
-    pytest.param("Facebook did this.", "FB", "META", marks=pytest.mark.xfail(
-        strict=True, reason="KNOWN BUG: Meta's pre-2022 symbol is dropped as a hallucination")),
+    ("Google did this.", "GOOG", "GOOGL"),
+    ("Facebook did this.", "FB", "META"),
 ])
 def test_grounding_is_by_company(text, said, expected):
     # README: LLM tickers count "if the deterministic pre-filter also found that company".
@@ -222,3 +221,9 @@ def test_labels_keep_non_ascii_text_readable(tmp_path):
     dataset.build(store, index, "t.gguf", tmp_path / "a" / "b", valid_frac=0.0)
     line = (tmp_path / "a" / "b" / "train.jsonl").read_text().splitlines()[0]
     assert "Barragán" in line and json.loads(line)["messages"][2]["content"].count("ñ") == 1
+
+
+def test_teacher_labels_are_grounded_by_company():
+    label = {"tickers": ["FB", "GOOG", "MSFT"], "stance": "neutral"}
+    found = NAMES.find("Facebook and Google did this.")
+    assert dataset.clean_label(label, found, NAMES.canonical)["tickers"] == ["META", "GOOGL"]

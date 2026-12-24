@@ -119,8 +119,11 @@ _Append dated entries here: spec, sample, alpha, t, placebo p._
 
 | Setting | Days | Avg pos | α/yr gross | α/yr net | NW t | Mkt β | Sharpe | Max DD | Random-date p |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ≥ 10 positions/day | 809 | 36.4 | +10.4% | +7.8% | 1.15 | 1.04 | 1.01 | 18% | 0.080 |
-| ≥ 1 position/day | 1092 | 28.1 | +2.2% | −0.5% | −0.04 | 1.10 | 0.46 | 43% | 0.672 |
+| ≥ 10 positions/day | 809 | 36.4 | +10.4% | +7.8% | 1.15 | 1.04 | 0.79 | 18% | 0.080 |
+| ≥ 1 position/day | 1092 | 28.1 | +2.2% | −0.5% | −0.04 | 1.10 | 0.30 | 43% | 0.672 |
+
+_Corrected 2026-12-24: the Sharpe ratios were published as 1.01 and 0.46, which ignored the
+risk-free rate. Nothing else in the table changed._
 
 **Secondary grid** (≥ 10 positions, net): 6 tests over held/published × 1/5/20 days.
 - Net alphas range from −41%/yr to +9%/yr.
@@ -281,3 +284,25 @@ t 3.01. The shorted stocks rose.
 - This is **not** evidence that the uninverted signal works. That was not the registered
   hypothesis, it had the opposite sign on dev, and it disappears with `published` timing.
 - The holdout is now spent. A new hypothesis needs hearings held after it is registered.
+
+### 2026-12-24: company-matching fixes, dev split (sensitivity check, not a new test)
+
+Seven matching bugs were fixed in `market/tickers.py` and `signals/scoring.py`. Among them: `FB`
+and `GOOG` answers were dropped, companies in a comma-separated list hid each other, and
+possessives, AT&T, Merck and Deere were missed. Every result above was run on the unfixed code and
+stands as recorded. The holdout was not rerun.
+
+Same spec as the primary test (`published`, 20-day hold, ≥ 10 positions, net of 10 bps/side):
+
+| Dev split | Events | Leg | Days | α/yr net | NW t |
+| --- | --- | --- | --- | --- | --- |
+| Baseline | 1,582 → 1,719 | long | 809 → 821 | +7.8% → +8.6% | 1.15 → 1.28 |
+| Llama 3.1 8B | 743 → 821 | long − short | 187 → 204 | −6.9% → −8.8% | −0.60 → −0.77 |
+| Qwen2.5 14B | 565 → 629 | long − short | 101 → 131 | −28.5% → −10.5% | −1.32 → −0.47 |
+
+- No conclusion changes: nothing reaches t > 2.
+- The model rows reuse saved outputs. The matcher now selects 2,498 candidate statements instead
+  of 2,390, and the added ones have not been sent to a model.
+- One event (Organon) is skipped because Yahoo no longer serves its price history.
+- The stored ticker list predates the fix that stopped "unit" from matching "United". United
+  Airlines, UPS and others stay missing until the list is downloaded again.

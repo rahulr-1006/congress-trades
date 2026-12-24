@@ -35,10 +35,6 @@ LISTINGS = parse_symbol_file(NASDAQ, "Symbol", "Q") + parse_symbol_file(OTHER, "
 IDX = MentionIndex(LISTINGS)
 
 
-def bug(why):
-    return pytest.mark.xfail(strict=True, reason=f"KNOWN BUG: {why}")
-
-
 def found(name, exclude=()):
     return set(IDX.find(f"We heard from {name} about this yesterday.", exclude))
 
@@ -47,20 +43,19 @@ def found(name, exclude=()):
     ("Boeing", "BA"), ("Kroger", "KR"), ("Lowe's", "LOW"), ("Johnson & Johnson", "JNJ"),
     ("Procter & Gamble", "PG"), ("Nvidia", "NVDA"), ("Ford Motor Company", "F"),
     ("Goldman Sachs", "GS"),
-    pytest.param("Nvidia's team", "NVDA", marks=bug("possessives never match")),
-    pytest.param("Boeing's engineers", "BA", marks=bug("possessives never match")),
-    pytest.param("AT&T", "T", marks=bug("all-caps names are treated as acronyms")),
-    pytest.param("Merck", "MRK", marks=bug("'Merck & Company' is indexed as 'merck &'")),
-    pytest.param("Deere", "DE", marks=bug("'Deere & Company' is indexed as 'deere &'")),
-    pytest.param("Eli Lilly", "LLY", marks=bug("indexed as 'eli lilly and'")),
-    pytest.param("United Airlines", "UAL", marks=bug("'unit' in SKIP_WORDS matches 'United'")),
-    pytest.param("United Parcel Service", "UPS", marks=bug("'unit' matches 'United'")),
+    ("Nvidia's team", "NVDA"),
+    ("Boeing's engineers", "BA"),
+    ("AT&T", "T"),
+    ("Merck", "MRK"),
+    ("Deere", "DE"),
+    ("Eli Lilly", "LLY"),
+    ("United Airlines", "UAL"),
+    ("United Parcel Service", "UPS"),
 ])
 def test_well_known_companies_are_found(name, symbol):
     assert found(name) == {symbol}
 
 
-@bug("SKIP_WORDS are matched as substrings: 'unit' drops United*, Community*, Opportunity*")
 def test_only_non_common_securities_are_dropped_from_the_universe():
     symbols = {x.symbol for x in LISTINGS}
     assert "LLYX" not in symbols  # an ETF
@@ -82,12 +77,9 @@ def test_exchange_comes_from_the_file_unless_given():
 
 
 @pytest.mark.parametrize("text, speakers", [
-    pytest.param("I yield to Mr. Goldman.", {"goldman"}, marks=bug(
-        "aliases skip the title and speaker-surname checks (Rep. Dan Goldman -> GS)")),
-    pytest.param("As Goldman said earlier, no.", {"goldman"}, marks=bug(
-        "aliases skip the speaker-surname check")),
-    pytest.param("Thank you, Senator Ford.", {"ford"}, marks=bug(
-        "aliases skip the title check (-> Ford Motor)")),
+    ("I yield to Mr. Goldman.", {"goldman"}),
+    ("As Goldman said earlier, no.", {"goldman"}),
+    ("Thank you, Senator Ford.", {"ford"}),
     ("Thank you, Mr. Kroger.", set()),
     ("As Kroger said earlier, no.", {"kroger"}),
 ])
@@ -112,7 +104,6 @@ def test_shorter_symbol_wins_between_share_classes():
     assert MentionIndex(rows[::-1]).find("Ask Zorvex now.") == {"ZORB": "Zorvex"}
 
 
-@bug("punctuation is ignored, so names in a comma-separated list hide each other")
 def test_companies_in_a_list_are_all_found():
     # Real sentence shape from hearings: "companies like X, Y, and Z".
     rows = [Listing("NFLX", "Netflix, Inc. - Common Stock", "Q"),
@@ -120,3 +111,81 @@ def test_companies_in_a_list_are_all_found():
             Listing("WMT", "Walmart Inc. - Common Stock", "Q")]
     text = "Companies such as Netflix, Qualcomm, and Walmart testified."
     assert MentionIndex(rows).find(text).keys() == {"NFLX", "QCOM", "WMT"}
+
+
+UNIVERSE = MentionIndex([
+    Listing("GRMN", "Garmin Ltd. Common Stock", "N"),
+    Listing("NFLX", "Netflix, Inc. - Common Stock", "Q"),
+    Listing("QCOM", "QUALCOMM Incorporated - Common Stock", "Q"),
+    Listing("INTC", "Intel Corporation - Common Stock", "Q"),
+    Listing("SJM", "J.M. Smucker Company (The) Common Stock", "N"),
+    Listing("DE", "Deere & Company Common Stock", "N")])
+
+
+@pytest.mark.parametrize("text, symbols", [
+    # Punctuation ends a name...
+    ("They sued Netflix. Qualcomm settled.", {"NFLX", "QCOM"}),
+    ("They named (Netflix) Qualcomm.", {"NFLX", "QCOM"}),
+    ("Thank you, Mr. Chairman. Intel is here.", {"INTC"}),
+    ("Thank you, Mr. Chairman, Garmin is here.", {"GRMN"}),
+    # ...but the period of a title or an initial does not.
+    ("We heard Mr. Garmin speak.", set()),
+    ("We heard Maxine M. Garmin speak.", set()),
+    ("We saw St. Garmin there.", set()),
+    ("We buy J.M. Smucker jam.", {"SJM"}),
+    # A possessive ends a name too, on either side of it.
+    ("We saw Garmin's Kansas plant.", {"GRMN"}),
+    ("We saw America's Garmin plant.", {"GRMN"}),
+    ("We met Maxine Garmin's staff.", set()),
+    ("We rode a John Deere tractor.", {"DE"}),
+    ("Our STEM's R&D budget.", set()),
+    ("They asked us. Garmin agreed.", {"GRMN"}),
+    ("We saw the U.S. Garmin plant.", {"GRMN"}),  # so "J.M. Garmin" matches too
+    ("Our Garminia plants grew.", set()),  # only a real possessive is trimmed
+    # Titles count from the first word on, but only right before the name.
+    ("Mr. Garmin spoke.", set()),
+    ("Senator Ford spoke.", set()),
+    ("The Chairman and Garmin disagree.", {"GRMN"}),
+    # One all-caps word is an acronym unless it is a well-known name; two words are a name.
+    ("We saw GARMIN there.", set()),
+    ("They asked INTEL.", {"INTC"}),
+    ("They asked LOCKHEED MARTIN.", {"LMT"}),
+    # Acronyms, lone letters and capitalized linking words don't extend a name.
+    ("We read the FCC Garmin order.", {"GRMN"}),
+    ("In Part B Garmin appears.", {"GRMN"}),
+    ("We agreed. The Garmin team left.", {"GRMN"}),
+    ("They Sued Garmin And Qualcomm.", {"QCOM"}),  # "Sued Garmin" could be a person
+])
+def test_where_names_begin_and_end(text, symbols):
+    assert set(UNIVERSE.find(text)) == symbols
+
+
+def test_matched_text_leaves_out_the_possessive():
+    assert UNIVERSE.find("We saw Garmin's plant.") == {"GRMN": "Garmin"}
+
+
+def test_one_company_has_one_symbol_whatever_the_model_or_the_listing_order():
+    rows = [Listing("GOOG", "Alphabet Inc. - Class C Capital Stock", "Q"),
+            Listing("GOOGL", "Alphabet Inc. - Class A Common Stock", "Q"),
+            Listing("RTX", "RTX Corporation Common Stock", "N"),
+            Listing("BRK.A", "Berkshire Hathaway Inc. Common Stock", "N"),
+            Listing("BRK.B", "Berkshire Hathaway Inc. New Common Stock", "N"),
+            Listing("TGT", "Target Corporation Common Stock", "N"),  # never searched for
+            Listing("ZZ", "Garmin Ltd. Common Stock", "N")]
+    for listings in (rows, rows[::-1]):
+        idx = MentionIndex(listings)
+        assert [idx.canonical(s) for s in ("GOOG", "googl", "FB", "RTN", "BRK-B", "BRK.A", "ZZ",
+                                           "TGT", "NOPE")] == [
+            "GOOGL", "GOOGL", "META", "RTX", "BRK.B", "BRK.B", "ZZ", "TGT", "NOPE"]
+        assert set(idx.find("Alphabet owns Google.")) <= {"GOOGL"}
+        assert set(idx.find("They asked Berkshire Hathaway.")) == {"BRK.B"}
+
+
+def test_listings_that_clean_to_everyday_words_are_not_companies():
+    idx = MentionIndex([Listing("SGHC", "Super Group (SGHC) Limited Ordinary Shares", "N"),
+                        Listing("CIA", "Citizens, Inc. Class A Common Stock ($1.00 Par)", "N"),
+                        Listing("INTR", "Inter & Co. Inc. - Class A Common Shares", "Q"),
+                        Listing("COHN", "Cohen & Company Inc.", "N"),
+                        Listing("FAF", "First American Corporation (New) Common Stock", "N")])
+    assert idx.find("Super. We met Citizens for Reform, Inter staff, Reps. Cohen, Garcia, and "
+                    "the First American Forest Congress.") == {}
