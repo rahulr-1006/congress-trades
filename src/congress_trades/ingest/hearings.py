@@ -24,7 +24,7 @@ CONTENT_URL = "https://www.govinfo.gov/content/pkg/{pid}/html/{pid}.htm"
 MODS_URL = "https://www.govinfo.gov/metadata/pkg/{pid}/mods.xml"
 MODS_NS = {"m": "http://www.loc.gov/mods/v3"}
 
-_NAME = r"[A-Z][A-Za-z'\-]+(?: [A-Z][A-Za-z'\-]+)?"  # one or two words: "Van Hollen"
+_NAME = r"[A-Z][A-Za-z'\-]+(?: [A-Z][A-Za-z'\-]+){0,2}"  # "Hill", "Van Hollen", "De La Cruz"
 _OF_STATE = r"(?: of [A-Z][a-z]+(?: [A-Z][a-z]+)?)?"  # "Mr. Johnson of Louisiana"
 SPEAKER_RE = re.compile(
     r"^ {4}("
