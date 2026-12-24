@@ -442,6 +442,7 @@ def _validate(args, store: Store) -> int:
     if args.method == "event":
         res = run_event_study(events, prices, bench)
         print(f"skipped: {len(res.skipped_no_prices)} no price data (delisted?), "
+              f"{len(res.skipped_not_trading)} not trading yet, "
               f"{len(res.skipped_out_of_range)} too recent\n")
         print(report.event_table(res))
     else:
@@ -531,7 +532,7 @@ def _distill_eval(args, store: Store) -> int:
             names[h.package_id] = tk.speaker_surnames(
                 s.speaker for s in store.statements(h.package_id))
         ref = dataset.clean_label(labels[(st.package_id, st.seq)][dataset.TASK],
-                                  index.find(st.text, names[h.package_id]))
+                                  index.find(st.text, names[h.package_id]), index.canonical)
         t0 = time.perf_counter()
         try:
             pred = run_task(engine, dataset.TASK, h, st, constrained=args.schema)
@@ -543,6 +544,7 @@ def _distill_eval(args, store: Store) -> int:
             agg.timings.append(engine.last_timing)
         if pred is not None:
             store.log_output(st, dataset.TASK, model_id, pred, ms, engine.last_usage)
+            pred = {**pred, "tickers": [index.canonical(str(t)) for t in pred["tickers"]]}
         agg.add(ref, pred)
     print(f"model={model_id} teacher={args.teacher} schema_constrained={args.schema}")
     for k, v in agg.summary().items():

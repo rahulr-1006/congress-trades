@@ -5,7 +5,8 @@ Two scorers so the LLM always has something to beat:
 - ``mention_baseline``: every company mentioned in a hearing is a long. Measures the "being
   talked about in Congress" effect with no language understanding at all.
 - ``llm_v0``: tickers must appear in both the LLM's entity output *and* the deterministic
-  mention pre-filter (this drops hallucinated tickers). Direction comes from the signal task
+  mention pre-filter (this drops hallucinated tickers). They are compared by company, so GOOG
+  and Meta's old FB count. Direction comes from the signal task
   (positive/negative), falling back to sentiment when |score| >= threshold. Statements are
   netted to one event per (hearing, ticker), so a company discussed ten times in one hearing
   doesn't count as ten independent signals.
@@ -82,7 +83,7 @@ def llm_v0(
         direction = llm_direction(out, sentiment_threshold)
         if direction == 0:
             continue
-        llm_tickers = {t.upper() for t in out.get("entities", {}).get("tickers", [])}
+        llm_tickers = {index.canonical(t) for t in out.get("entities", {}).get("tickers", [])}
         grounded = llm_tickers & set(index.find(st.text, names[h.package_id]))
         for t in sorted(grounded):
             entry = net.setdefault((h.package_id, t), [0, d, f"{h.package_id}#{st.seq}"])

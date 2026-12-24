@@ -4,6 +4,8 @@ For each event (ticker, decision date, direction):
   entry  = adjusted close on the first trading day *strictly after* the decision date.
            Hearings run during market hours and transcript publish times aren't known to the
            minute, so trading same-day would risk lookahead. This is deliberately conservative.
+           A stock that has no price within a week can't be traded on the signal (usually it
+           wasn't listed yet), so the event is skipped.
   CAR(h) = direction * [(P[entry+h] / P[entry] - 1) - (B[entry+h] / B[entry] - 1)]
 where B is the benchmark (SPY by default). Positive CAR = the signal was right.
 """
@@ -12,13 +14,14 @@ from __future__ import annotations
 
 import bisect
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
 from ..market.prices import PriceSeries
 
 HORIZONS = (1, 5, 20)
+MAX_ENTRY_WAIT = 7  # calendar days; covers long weekends and short trading halts
 
 
 @dataclass(frozen=True)
@@ -77,14 +80,23 @@ class StudyResult:
     horizons: dict[int, HorizonStats]
     skipped_no_prices: list[Event]
     skipped_out_of_range: list[Event]
+    skipped_not_trading: list[Event] = field(default_factory=list)
+
+
+def entry_index(days: Sequence[date], decision: date) -> int | None:
+    """Index of the entry day: the first of the sorted ``days`` strictly after ``decision``.
+    None if the stock didn't trade within ``MAX_ENTRY_WAIT`` days. ``len(days)`` if its prices
+    end by then, so the caller finds no exit."""
+    i = bisect.bisect_right(days, decision)
+    return None if i < len(days) and (days[i] - decision).days > MAX_ENTRY_WAIT else i
 
 
 def abnormal_return(
     px: PriceSeries, bench: PriceSeries, decision: date, horizon: int, direction: int
 ) -> float | None:
     days = sorted(d for d in px if d in bench)
-    i = bisect.bisect_right(days, decision)  # first trading day strictly after decision
-    if i + horizon >= len(days):
+    i = entry_index(days, decision)
+    if i is None or i + horizon >= len(days):
         return None
     d0, d1 = days[i], days[i + horizon]
     stock = px[d1] / px[d0] - 1
@@ -103,6 +115,9 @@ def run_event_study(
         px = prices.get(ev.ticker)
         if not px:
             result.skipped_no_prices.append(ev)
+            continue
+        if entry_index(sorted(d for d in px if d in benchmark), ev.decision_date) is None:
+            result.skipped_not_trading.append(ev)
             continue
         any_ok = False
         for h in horizons:

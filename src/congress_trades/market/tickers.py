@@ -27,7 +27,9 @@ SUFFIXES = {
     "plc", "llc", "lp", "l.p", "sa", "s.a", "nv", "n.v", "ag", "se", "holdings", "holding",
     "group", "the", "common", "stock", "shares", "ordinary", "class", "a", "b", "c",
 }
-SKIP_WORDS = ("warrant", "right", "unit", "preferred", "notes", "debenture", "%", "depositary")
+# Security types that aren't common stock. Whole words only: "unit" must not match "United".
+SKIP_RE = re.compile(
+    r"\b(?:warrants?|rights?|units?|preferred|notes?|debentures?|depositary)\b|%", re.IGNORECASE)
 # Single-word company names that are also everyday words in hearings.
 STOPNAMES = {
     "target", "visa", "ally", "block", "gap", "match", "progressive", "southern", "general",
@@ -47,11 +49,13 @@ STOPNAMES = {
     "joint", "celsius", "duluth", "employers", "grande", "dana", "cato",
     "waters",  # "Waters of the United States" (WOTUS rule), Rep. Maxine Waters
     "travelers", "megan", "alps", "fermi",  # first name, mountains, Fermilab
+    # Super Group, Citizens Inc, Inter & Co, Cohen & Company.
+    "super", "citizens", "inter", "cohen",
 }
 # Multi-word names that are generic phrases in hearing language, plus common first names.
 GENERIC_PHRASES = {
     "financial institutions", "community bankers", "national security", "first national",
-    "american national", "federal reserve", "capital markets", "public storage",
+    "american national", "first american", "federal reserve", "capital markets", "public storage",
     "public policy", "american financial", "national bank", "american resources",
     "tennessee valley authority",
     "dave", "john", "mike", "bob", "tom", "jim", "bill", "joe", "steve", "mark",
@@ -70,7 +74,10 @@ ALIASES = {
     "tsmc": "TSM", "pfizer": "PFE", "moderna": "MRNA", "unitedhealth": "UNH",
     "berkshire": "BRK.B", "chevron": "CVX", "palantir": "PLTR", "coinbase": "COIN",
     "oracle": "ORCL", "ford": "F", "caterpillar": "CAT", "honeywell": "HON",
+    "john deere": "DE",
 }
+# Symbols that models still write for a listing now known by another one.
+FORMER_SYMBOLS = {"FB": "META", "RTN": "RTX", "BRK.A": "BRK.B"}
 
 
 @cache
@@ -83,6 +90,9 @@ def common_words() -> frozenset[str]:
 TITLES = {"mr", "ms", "mrs", "dr", "chairman", "chairwoman", "chair", "senator", "sen",
           "representative", "rep", "congressman", "congresswoman", "secretary", "general",
           "admiral", "ambassador", "judge", "governor", "member", "leader", "director"}
+# A period after one of these, or after an initial, doesn't end a sentence.
+_ABBREVIATIONS = {"mr", "ms", "mrs", "dr", "sen", "rep", "gen", "gov", "lt", "col", "hon",
+                  "prof", "st"}
 
 
 @dataclass(frozen=True)
@@ -97,10 +107,10 @@ def _tokens(text: str) -> list[str]:
 
 
 def clean_name(security_name: str) -> str:
-    """'NVIDIA Corporation - Common Stock' -> 'nvidia'."""
-    base = security_name.split(" - ")[0]
+    """'NVIDIA Corporation - Common Stock' -> 'nvidia'; 'Merck & Company, Inc. (new)' -> 'merck'."""
+    base = re.sub(r"\([^)]*\)", " ", security_name).split(" - ")[0]
     toks = [t.lower().strip(".,") for t in _tokens(base)]
-    while toks and toks[-1] in SUFFIXES:
+    while toks and (toks[-1] in SUFFIXES or toks[-1] in ("&", "and")):
         toks.pop()
     # "The Joint Corp." must index as "joint" so the single-word stoplist applies to it.
     while toks and toks[0] == "the":
@@ -117,7 +127,7 @@ def parse_symbol_file(text: str, symbol_col: str, exchange: str | None) -> list[
         name = row.get("Security Name", "")
         if row.get("ETF") == "Y" or row.get("Test Issue") == "Y":
             continue
-        if any(w in name.lower() for w in SKIP_WORDS):
+        if SKIP_RE.search(name):
             continue
         out.append(Listing(row[symbol_col], name, exchange or row.get("Exchange", "")))
     return out
@@ -136,8 +146,10 @@ class MentionIndex:
 
     def __init__(self, listings: Iterable[Listing]):
         self.index: dict[tuple[str, ...], str] = {}
+        share_classes: dict[str, list[str]] = {}  # company name -> its symbols
         for lst in listings:
             name = clean_name(lst.name)
+            share_classes.setdefault(name, []).append(lst.symbol)
             key = tuple(name.split())
             if not key or len(name) < 4 or len(key) > self.MAX_N:
                 continue
@@ -151,6 +163,20 @@ class MentionIndex:
         self.aliases = {tuple(a.split()) for a in ALIASES}
         for alias, sym in ALIASES.items():
             self.index[tuple(alias.split())] = sym
+        # Symbol -> the one symbol ``find`` reports for that company.
+        self._canonical: dict[str, str] = {}
+        reported = set(ALIASES.values())
+        for name, symbols in share_classes.items():
+            main = next((s for s in symbols if s in reported), self.index.get(tuple(name.split())))
+            if name and main:
+                self._canonical.update(dict.fromkeys(symbols, main))
+        self._canonical.update(FORMER_SYMBOLS)
+        self.index = {k: self._canonical.get(s, s) for k, s in self.index.items()}
+
+    def canonical(self, symbol: str) -> str:
+        """The symbol ``find`` uses for the same company: GOOG -> GOOGL, FB -> META."""
+        symbol = symbol.upper().replace("-", ".")  # BRK-B is Yahoo's spelling of BRK.B
+        return self._canonical.get(symbol, symbol)
 
     def find(self, text: str, exclude: Iterable[str] = ()) -> dict[str, str]:
         """Return {ticker: matched text} for company names mentioned in ``text``.
@@ -159,21 +185,31 @@ class MentionIndex:
         speakers (so "Rogers" the chairman isn't read as Rogers Corp).
         """
         excluded = set(exclude)
-        toks = _tokens(text)
+        spans = list(TOKEN_RE.finditer(text))
+        toks = [m.group() for m in spans]
         low = [t.lower().strip(".") for t in toks]
+        # breaks[j]: a name can't run on from token j - 1 to token j.
+        breaks = [True, *(self._breaks_name(a.group(), text[a.end():b.start()])
+                          for a, b in zip(spans, spans[1:], strict=False)), True]
+        initials = {j for j, m in enumerate(spans)  # "Maxine M. Garmin"
+                    if len(m.group()) == 1 and text[m.end() : m.end() + 1] == "."}
         hits: dict[str, str] = {}
         i = 0
         while i < len(toks):
             for n in range(min(self.MAX_N, len(toks) - i), 0, -1):
                 key = tuple(low[i : i + n])
+                matched = " ".join(toks[i : i + n])
+                if key not in self.index and key[-1].endswith("'s"):  # "Boeing's", not "Lowe's"
+                    key, matched = (*key[:-1], key[-1][:-2]), matched[:-2]
                 # Single all-caps words are usually acronyms (STEM, CHIPS), not companies.
                 single = n == 1 and key not in self.aliases
-                acronym = single and toks[i].isupper()
-                person = single and (key[0] in excluded or (i > 0 and low[i - 1] in TITLES))
-                longer = single and self._inside_longer_name(toks, low, i)
+                acronym = single and matched.isupper() and "&" not in matched  # but AT&T is one
+                titled = i > 0 and low[i - 1] in TITLES and not breaks[i]
+                person = n == 1 and (key[0] in excluded or titled)
+                longer = single and self._inside_longer_name(toks, low, breaks, initials, i)
                 if (key in self.index and toks[i][:1].isupper() and not acronym and not person
                         and not longer):
-                    hits.setdefault(self.index[key], " ".join(toks[i : i + n]))
+                    hits.setdefault(self.index[key], matched)
                     i += n
                     break
             else:
@@ -181,17 +217,30 @@ class MentionIndex:
         return hits
 
     @staticmethod
-    def _inside_longer_name(toks: list[str], low: list[str], i: int) -> bool:
+    def _breaks_name(before: str, between: str) -> bool:
+        """Does a name have to end at ``before``, given the text up to the next word?"""
+        if before.lower().endswith("'s"):
+            return True
+        if between.strip() == ".":  # "Mr. Ford" and "J. Garmin" carry on; "at Walmart. We" ends
+            return len(before) > 1 and "." not in before and before.lower() not in _ABBREVIATIONS
+        return bool(between.strip())
+
+    @staticmethod
+    def _inside_longer_name(
+        toks: list[str], low: list[str], breaks: list[bool], initials: set[int], i: int
+    ) -> bool:
         """A one-word match touching another capitalized word is usually part of a longer
         proper noun: "Maxine Waters", "Cato Institute", "Rio Grande", "Celsius Network".
         Corporate suffixes ("Microvast Holdings") and linking words ("The Microvast") don't
-        count. Statement-initial words are capitalized anyway, so they don't count either.
+        count, nor do words on the other side of punctuation ("Netflix, Qualcomm, and Walmart").
+        Statement-initial words are capitalized anyway, so they don't count either.
         """
         def capitalized(j: int) -> bool:
-            return toks[j][:1].isupper() and not toks[j].isupper()
+            return toks[j][:1].isupper() and (not toks[j].isupper() or j in initials)
 
-        prev_is_name = i > 0 and capitalized(i - 1) and low[i - 1] not in _LINKING and i - 1 > 0
-        next_is_name = (i + 1 < len(toks) and capitalized(i + 1)
+        prev_is_name = (i > 1 and not breaks[i] and capitalized(i - 1)
+                        and low[i - 1] not in _LINKING)
+        next_is_name = (not breaks[i + 1] and capitalized(i + 1)
                         and low[i + 1] not in SUFFIXES and low[i + 1] not in _LINKING)
         return prev_is_name or next_is_name
 
@@ -204,9 +253,6 @@ class NameResolver:
     ("JPMorgan Chase & Co." = "JP Morgan Chase"), and a trailing descriptor may be left off
     ("Mondelez" = "Mondelez International") when only one listing fits. Anything else that is
     not a current listing resolves to None, which drops invented companies.
-
-    ``clean_name`` is left alone on purpose: ``MentionIndex`` depends on it, and the
-    pre-registered tests depend on ``MentionIndex``.
     """
 
     DESCRIPTORS = ("international", "technologies", "industries", "brands", "laboratories",
@@ -233,13 +279,7 @@ class NameResolver:
                 self.index.setdefault(key, self.index[next(iter(full))])
         self.index.update({self._squash(a): sym for a, sym in self.ALIASES.items()})
 
-    @staticmethod
-    def clean(company: str) -> str:
-        """'Merck & Company, Inc. Common Stock (new)' -> 'merck'."""
-        name = clean_name(re.sub(r"\([^)]*\)", " ", company))
-        while name.endswith((" &", " and")):
-            name = clean_name(name.rsplit(" ", 1)[0])
-        return name
+    clean = staticmethod(clean_name)
 
     @staticmethod
     def _squash(name: str) -> str:

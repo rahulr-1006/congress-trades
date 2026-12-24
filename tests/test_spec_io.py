@@ -114,6 +114,14 @@ def test_chart_dates_are_exchange_local_and_fall_back_to_raw_close():
     assert prices.parse_chart(_chart([ts], quote=[{"close": [5]}])) == {D(2024, 1, 3): 5.0}
 
 
+def test_a_listing_whose_history_yahoo_has_withdrawn_has_no_prices():
+    # Yahoo's reply for Organon (OGN) in December 2026: known symbol, no timestamps, no closes.
+    reply = {"chart": {"error": None, "result": [{
+        "meta": {"symbol": "OGN", "gmtoffset": -18000},
+        "indicators": {"quote": [{}], "adjclose": [{}]}}]}}
+    assert prices.parse_chart(json.dumps(reply).encode()) == {}
+
+
 def test_price_loader_only_downloads_what_it_lacks(monkeypatch):
     calls = []
 
