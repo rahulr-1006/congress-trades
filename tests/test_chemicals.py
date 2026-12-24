@@ -491,3 +491,65 @@ def test_build_then_query_offline(tmp_path, capsys):
     assert "CTVA" in run("sample", "--pesticide", "--n", "1")
     assert ticker in run("sample", "--n", "99")
     assert "CTVA | CORTEVA" in run("pesticide", "--substance", "herbicides")
+
+
+# --- Lines where a later change could give a wrong ticker unnoticed ----------------------
+
+
+def test_each_listing_filter_works_alone_and_only_skips_its_own_row():
+    """Names avoid words like "ETF", so only the flag can exclude them."""
+    listings = parse_listings("Symbol|Security Name\n", """ACT Symbol|Security Name|ETF|Test Issue
+FLAG|Acme Lithium Miners Common Stock|Y|N
+TEST|Acme Example Common Stock|N|Y
+SPACU|Acme Acquisition Corp. Units|N|N
+PART|Acme Pipeline LP Common Units|N|N
+KEEP|Acme Mining Inc. Common Stock|N|N
+""")
+    assert [x.symbol for x in listings] == ["PART", "KEEP"]
+
+
+@pytest.mark.parametrize("name, ticker", [
+    ("ACME LITHIUM NORTH AMERICA INC", "ACL"),  # several region words, then a legal form
+    ("ACME LITHIUM HOLDINGS USA", "ACL"),  # legal word before the region
+    ("ACME LITHIUM EUROPE", None),  # Europe isn't on the U.S.-arm list
+    ("ACME", None),  # never shortened further
+    ("STAR AMERICA INC", None),  # what is left is an everyday word
+    ("AMERICA", None),
+])
+def test_region_words_are_dropped_only_from_the_end(name, ticker):
+    m = TickerMatcher([Listing("ACL", "Acme Lithium Inc. Common Stock", "N"),
+                       Listing("STR", "Star Corporation Common Stock", "N")]).match(name)
+    assert (m and (m.ticker, m.tier)) == (ticker and (ticker, "regional"))
+
+
+def test_link_decisions_and_reasons(matcher):
+    def link(company, alt=""):
+        return sources.Link("tri", 2025, "Lead", "7439-92-1", "reports", "", "parent", company,
+                            alt, "S", "1", "TX")
+
+    rows = lookup.resolve([
+        link("ALBEMARLE CORP", "SHELL PLC"),  # the main company wins
+        link("UNKNOWN WIDGETS LLC", "SHELL PLC"),
+        link("CARGILL INC", "SHELL PLC"),  # known to be private: the other parent is ignored
+        link("UNKNOWN WIDGETS LLC"),
+        link(""),
+    ], matcher)
+    assert [(r.ticker, r.tier) for r in rows] == [
+        ("ALB", "exact"), ("SHEL", "alt"), ("", "not listed: private or cooperative"),
+        ("", "unresolved"), ("", "withheld")]
+
+
+def test_find_reads_a_mineral_as_a_tag_and_anything_else_as_text():
+    def row(substance, cas):
+        return lookup.Row(sources.Link("cdr", 2023, substance, cas, "import", "", "parent", "A",
+                                       "", "S", "1", "TX"), "", "unresolved", "",
+                          frozenset(sources.minerals_in(substance)))
+
+    tin, tinopal = row("Tin", "7440-31-5"), row("Tinopal", "ABC-1")
+    cerium, rare = row("Cerium oxide", "1306-38-3"), row("Rare earths", "")
+    rows = [tin, tinopal, cerium, rare]
+    assert lookup.find(rows, substance="tin") == [tin]  # not every name containing "tin"
+    assert lookup.find(rows, substance="rare earths") == [cerium, rare]
+    assert lookup.find(rows, substance="tinop") == [tinopal]
+    assert lookup.find(rows, substance="abc-1") == [tinopal]  # CAS match ignores case
+    assert lookup.find(rows) == rows
