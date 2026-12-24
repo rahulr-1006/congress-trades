@@ -27,7 +27,7 @@ companies/sectors) before or as the market reacts.
 | Entity extraction (companies, tickers, sectors) | ✅ `llm/prompts/entities.md` |
 | Sentiment / stance classification | ✅ `llm/prompts/sentiment.md` |
 | Policy / regulatory signal flagging + summary | ✅ `llm/prompts/signal.md` |
-| Indirect exposure: policy action → product → unnamed companies | ✅ `llm/prompts/exposure.md`, `signals/exposure.py`; links are not verified |
+| Indirect exposure: policy action → product → unnamed companies | ✅ `llm/exposure.py`, `signals/exposure.py`; chemicals, batteries and critical minerals only; links are not verified against outside data |
 | Prompt specs separate from inference engine | ✅ `llm/tasks.py` (`TaskSpec`) |
 
 ## 4. Signal generation

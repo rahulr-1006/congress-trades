@@ -141,17 +141,19 @@ Whisper doesn't identify speakers. These hearings get `LIVE-` IDs and are evalua
 ### Companies nobody named
 
 A ban on a sweetener matters to soft-drink makers even if no one says "Coca-Cola". The
-`exposure` task asks the model for the product or chemical, the companies it reaches, how, and
-in which direction:
+`exposure` task asks the model one small question at a time: what is being restricted or
+supported, which companies make or use it, and whether each link holds up. A fixed rule then
+sets the direction (a tariff, for example, helps domestic producers and hurts buyers):
 
 ```bash
 congress-trades extract <package_id> --tasks exposure --model models/<file>.gguf
 congress-trades validate --scorer exposure --model <file>.gguf
 ```
 
-A keyword filter for policy actions picks the statements, and each company must match a current
-listing. The *link* itself is the model's own knowledge and is not verified; the stated mechanism
-is kept in the audit log for review.
+A keyword filter picks statements about policy actions on chemicals, batteries or critical
+minerals, and each company must match a current listing. The *link* itself is the model's own
+knowledge, checked only by asking it again, not against outside data. The stated reason is kept
+in the audit log, and `scripts/exposure_review.py` builds a page for marking links by hand.
 
 ### Against members' own trades
 
