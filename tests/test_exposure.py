@@ -85,6 +85,15 @@ def test_statements_are_netted_and_repeats_count_once():
     assert events(exposure(neg, neg, neg), exposure(pos), exposure(pos)) == [("KO", 1)]
 
 
+@pytest.mark.parametrize("name, symbol", [
+    ("The Procter and Gamble Company", "PG"), ("Procter & Gamble", "PG"),
+    ("Sandisk", "SNDK"), ("S Isk", None)])  # "and" is dropped only as a whole word
+def test_resolver_treats_and_like_ampersand(name, symbol):
+    resolver = NameResolver([Listing("PG", "Procter & Gamble Company (The) Common Stock", "N"),
+                             Listing("SNDK", "Sandisk Corporation - Common Stock", "Q")])
+    assert resolver.find(name) == symbol
+
+
 class StepModel:
     """Answers each exposure question from a script and records what it was asked."""
 

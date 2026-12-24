@@ -243,7 +243,8 @@ class NameResolver:
 
     @staticmethod
     def _squash(name: str) -> str:
-        return re.sub(r"[^a-z0-9]", "", name)
+        # The word "and" goes too: listings write "Procter & Gamble", models often don't.
+        return re.sub(r"\band\b|[^a-z0-9]", "", name)
 
     def find(self, company: str) -> str | None:
         return self.index.get(self._squash(self.clean(company)))

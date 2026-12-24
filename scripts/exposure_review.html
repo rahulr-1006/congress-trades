@@ -36,7 +36,8 @@
 <header><div class="bar">
   <strong id="progress"></strong>
   <button id="prev">Previous</button><button id="next">Next</button>
-  <button id="todo">Next unfinished</button><button id="save">Save answers</button>
+  <button id="todo">Next unfinished</button><button id="save">Save answers</button><button id="load">Load answers</button>
+  <input id="file" type="file" accept=".json,application/json" hidden>
 </div></header>
 <main id="main"></main>
 <script>
@@ -102,6 +103,17 @@ document.getElementById("todo").onclick = () => { for (let k = 1; k <= ITEMS.len
 document.getElementById("save").onclick = () => {
   const a = el("a", { download: "exposure-answers.json", href: URL.createObjectURL(new Blob([JSON.stringify(answers, null, 1)], { type: "application/json" })) });
   a.click(); URL.revokeObjectURL(a.href);
+};
+const file = document.getElementById("file");
+document.getElementById("load").onclick = () => file.click();
+file.onchange = async () => {
+  let saved;
+  try { saved = JSON.parse(await file.files[0].text()); } catch { saved = null; }
+  file.value = "";
+  const known = ITEMS.filter(i => saved?.[i.id] && typeof saved[i.id] === "object");
+  if (!known.length) return alert("That file has no answers for this page.");
+  if (Object.keys(answers).length && !confirm(`Load answers for ${known.length} statements? They replace what is on this page for those statements.`)) return;
+  known.forEach(i => { answers[i.id] = saved[i.id]; }); store(); show();
 };
 show();
 </script>
