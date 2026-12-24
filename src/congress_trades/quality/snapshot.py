@@ -15,7 +15,8 @@ from .checks import TABLES
 
 # table -> columns that identify a group. Rows inside a stored group never change on their own.
 GROUPS = {"statements": ("package_id",), "ptr_transactions": ("doc_id",),
-          "model_outputs": ("id",), "hearings": ("package_id",), "filings": ("doc_id",)}
+          "model_outputs": ("id",), "hearings": ("package_id",), "filings": ("doc_id",),
+          "participants": ("package_id",)}
 PRICE_STEP = 5  # keep every 5th price
 PRICE_TOLERANCE = 0.002
 
@@ -25,7 +26,7 @@ def take(conn: sqlite3.Connection) -> dict:
     groups = {}
     for table, key in GROUPS.items():
         cols = TABLES[table][0].split()
-        order = ", ".join(key) + (", seq" if "seq" in cols else "")
+        order = TABLES[table][1]
         digests: dict[str, hashlib._Hash] = defaultdict(hashlib.sha256)
         for row in conn.execute(f"SELECT {', '.join(key)}, {', '.join(cols)} FROM {table} "
                                 f"ORDER BY {order}"):

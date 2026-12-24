@@ -177,6 +177,19 @@ def joins(conn):
 
 
 # ---------------------------------------------------------------- hearings
+@check(STOP, "Every statement and event in these hearings would count twice.")
+def duplicate_hearings(conn):
+    """Compares the words, so a reprint under a new package id is found too."""
+    text: dict[str, list[str]] = defaultdict(list)
+    for p, t in conn.execute("SELECT package_id, text FROM statements ORDER BY package_id, seq"):
+        text[p].append(t)
+    same = defaultdict(list)
+    for p, turns in text.items():
+        same[hash(tuple(turns))].append(p)
+    return [f"{', '.join(ps)}: the same {len(text[ps[0]])} statements" for ps in same.values()
+            if len(ps) > 1]
+
+
 @check(STOP, "A gap means a turn was lost, or outputs point at the wrong statement.")
 def statement_numbering(conn):
     return [f"{p}: {n} statements numbered {lo} to {hi}" for p, n, lo, hi in _rows(
@@ -255,6 +268,8 @@ MIN_OWN_SHARE = 0.9  # real data: 97-99% of named companies are in their own sta
 
 def _names(output: str) -> list[str]:
     found = json.loads(output).get("companies") or []
+    if not isinstance(found, list):
+        raise ValueError("companies is not a list")
     names = [str(c).lower().split(",")[0].strip() for c in found]
     return [n for n in names if len(n) >= 4 and n != "none"]
 
@@ -270,7 +285,7 @@ def _alignment(conn) -> tuple[list[str], list[str]]:
         try:
             by_hearing[p].append((s, model, _names(o)))
         except (ValueError, AttributeError):
-            misplaced.append(f"{p}#{s} {model}: output is not a JSON object")
+            misplaced.append(f"{p}#{s} {model}: output is not an object with a company list")
     total, own = Counter(), Counter()
     for p, items in by_hearing.items():
         text = dict(_rows(conn, "SELECT seq, lower(text) FROM statements WHERE package_id = ?", p))
@@ -313,8 +328,13 @@ def truncated_outputs(conn):
 
 # ---------------------------------------------------------------- companies
 # Large companies listed throughout 2022-26. If one is missing, the listing step is broken.
-EXPECTED = ("AAPL MSFT AMZN GOOGL META NVDA TSLA INTC JPM BAC WFC C GS XOM CVX BA LMT F GM WMT KO "
-            "PEP PG JNJ PFE HD CAT DE T VZ DIS UNH UPS UAL URI").split()
+# Each symbol with a word from its name, so names attached to the wrong symbol are noticed.
+EXPECTED = dict(x.split(":") for x in (
+    "AAPL:apple MSFT:microsoft AMZN:amazon GOOGL:alphabet META:meta NVDA:nvidia TSLA:tesla "
+    "INTC:intel JPM:morgan BAC:america WFC:wells C:citigroup GS:goldman XOM:exxon CVX:chevron "
+    "BA:boeing LMT:lockheed F:ford GM:general WMT:walmart KO:coca PEP:pepsi PG:procter JNJ:johnson "
+    "PFE:pfizer HD:depot CAT:caterpillar DE:deere T:at&t VZ:verizon DIS:disney UNH:unitedhealth "
+    "UPS:parcel UAL:airlines URI:rentals").split())
 # Listed for part of 2022-26 and often discussed in hearings. By name: SI is another company now.
 FORMER = ["Silicon Valley Bank|SVB Financial", "Signature Bank", "First Republic Bank", "Twitter",
           "Silvergate", "Credit Suisse", "Activision", "Pioneer Natural"]
@@ -322,8 +342,9 @@ FORMER = ["Silicon Valley Bank|SVB Financial", "Signature Bank", "First Republic
 
 @check(STOP, "Hearings about these companies can't produce an event.")
 def expected_listings(conn):
-    have = {s for s, in _rows(conn, "SELECT symbol FROM tickers")}
-    return [f"{s} is not in tickers" for s in EXPECTED if s not in have]
+    have = dict(_rows(conn, "SELECT symbol, name FROM tickers"))
+    return [f"{s} is not in tickers" if s not in have else f"{s} is named {have[s]!r}"
+            for s, word in EXPECTED.items() if word not in have.get(s, "").lower()]
 
 
 @check(WARN, "Results leave out companies that failed, merged or were renamed.")
@@ -470,6 +491,40 @@ def price_calendar(conn):
             out.append(f"{s}: {len(missing)} trading days missing, first {missing[0]}")
     if px and BENCHMARK not in px:
         out.append(f"{BENCHMARK} has no prices")
+    elif px and max(px[BENCHMARK]) < cal[-1]:
+        out.append(f"{BENCHMARK} stops on {max(px[BENCHMARK])}, others run to {cal[-1]}")
+    return out
+
+
+@check(WARN, "Delisted, or a download that stopped early. Later events in it are lost.")
+def price_ends(conn):
+    """Against the last price of any company, and the range the coverage table claims."""
+    px = _prices(conn)
+    if not px:
+        return []
+    last = max(max(v) for v in px.values())
+    out = []
+    for s, end in _rows(conn, "SELECT symbol, end FROM price_coverage ORDER BY symbol"):
+        if s not in px:
+            out.append(f"{s}: no prices, though marked as downloaded")
+        elif (date.fromisoformat(min(end, last)) - date.fromisoformat(max(px[s]))).days > 7:
+            out.append(f"{s}: last price {max(px[s])}, marked as downloaded to {end}")
+    return out
+
+
+SPIKE = 2  # real data: the largest is x1.53 (QUBT, 2024-12-18), a genuine news spike
+
+
+@check(STOP, "A single wrong price creates a false gain and a false loss.")
+def price_spikes(conn):
+    """A large one-day move that is undone the next day, such as a price in cents."""
+    out = []
+    for s, series in _prices(conn).items():
+        days = list(series)
+        for a, b, c in zip(days, days[1:], days[2:], strict=False):
+            up = series[b] / series[a]
+            if not 1 / SPIKE < up < SPIKE and abs(series[c] / series[a] - 1) < 0.1:
+                out.append(f"{s} {b}: x{up:.2f} for one day")
     return out
 
 
@@ -526,7 +581,7 @@ def price_shift(conn):
     return out
 
 
-SPLITS = (1.5, 2, 3, 4, 5, 10, 20)
+SPLITS = (1.5, 2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 50)  # O'Reilly 15, Chipotle 50
 
 
 @check(WARN, "May be an unadjusted split. Confirm with a second source before using.")
@@ -566,6 +621,12 @@ def late_entries(conn: sqlite3.Connection, events: Iterable[tuple[str, str]]) ->
 def golden_records(conn: sqlite3.Connection, src=golden) -> list[str]:
     """STOP. Stored rows must equal the values typed in from the source documents."""
     out = []
+    for s, day, move in src.MOVES:
+        got = _rows(conn, "SELECT adj_close FROM prices WHERE symbol = ? AND day <= ? "
+                          "ORDER BY day DESC LIMIT 2", s, day)
+        real = got[0][0] / got[1][0] - 1 if len(got) == 2 else None
+        if real is None or abs(real - move) > 0.01:
+            out.append(f"{s} moved {move:+.1%} on {day}; stored {real}")
     for doc, n in src.FILING_ROWS.items():
         have = _rows(conn, "SELECT COUNT(*) FROM ptr_transactions WHERE doc_id = ?", doc)[0][0]
         if have != n:

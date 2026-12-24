@@ -46,3 +46,10 @@ STATEMENTS = [
     ("CHRG-118hhrg56909", 115, "Mrs. Beatty", "Thank you, Mr. Chairman and Ranking Member"),
     ("CHRG-117hhrg48852", 435, "Mr. Langevin", "I have been a big fan of the electromagnetic"),
 ]
+
+# Days the market is known for: (symbol, day, one-day return). Prices stored a day early or late
+# for every symbol at once, SPY included, still agree with each other but not with these.
+MOVES = [("SPY", "2022-09-13", -0.043),  # August inflation report
+         ("SPY", "2022-11-10", 0.055),   # October inflation report
+         ("SPY", "2025-04-04", -0.059),  # second day of the tariff sell-off
+         ("SPY", "2025-04-09", 0.105)]   # tariff pause
