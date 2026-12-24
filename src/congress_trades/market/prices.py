@@ -30,7 +30,7 @@ def parse_chart(payload: bytes) -> PriceSeries:
     res = data["result"][0]
     offset = res["meta"].get("gmtoffset", 0)
     adj = (res.get("indicators", {}).get("adjclose") or [{}])[0].get("adjclose")
-    closes = adj or res["indicators"]["quote"][0]["close"]
+    closes = adj or res["indicators"]["quote"][0].get("close", [])  # none at all: delisted
     out: PriceSeries = {}
     for ts, px in zip(res.get("timestamp", []), closes, strict=False):
         if px is not None:
