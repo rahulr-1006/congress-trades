@@ -301,3 +301,17 @@ def test_a_one_day_halt_delays_entry_and_delisting_is_not_called_not_trading():
     gone = {d: 10.0 for d in cal[:4]}
     ct = calendar_time([Event("G", cal[5], 1)], {"G": gone}, bench, hold=3)
     assert len(ct.skipped_out_of_range) == 1 and ct.skipped_not_trading == []
+
+
+def test_late_listing_is_judged_on_market_days_whatever_the_price_order():
+    cal = [d for d in (date(2022, 1, 3) + timedelta(i) for i in range(400)) if d.weekday() < 5]
+    bench = dict.fromkeys(cal, 100.0)
+    decision = date(2022, 6, 1)
+    # A stray price on Saturday June 4, then real trading from September, newest first.
+    px = {d: 10.0 for d in reversed([date(2022, 6, 4), *(d for d in cal if d.month >= 9)])}
+    study = run_event_study([Event("NEW", decision, 1)], {"NEW": px}, bench)
+    assert len(study.skipped_not_trading) == 1 and study.skipped_out_of_range == []
+    assert abnormal_return(px, bench, decision, 1, 1) is None
+    early = {d: 10.0 for d in reversed(cal)}
+    study = run_event_study([Event("OLD", decision, 1)], {"OLD": early}, bench)
+    assert study.skipped_not_trading == [] and study.horizons[1].n == 1

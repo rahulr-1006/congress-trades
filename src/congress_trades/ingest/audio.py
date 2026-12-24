@@ -108,8 +108,9 @@ def statements(package_id: str, texts: Iterable[str]) -> Iterator[Statement]:
     for text in texts:
         buf = " ".join(f"{buf} {_NOISE.sub(' ', text)}".split())
         while len(buf) >= MIN_CHARS:
-            ends = [m.end() for m in re.finditer(r"[.?!](?= |$)", buf[:MAX_CHARS])]
-            cut = next((e for e in ends if e >= MIN_CHARS), None)
+            # Search all of ``buf``: in a slice, "3.5" cut after "3." looks like a sentence end.
+            ends = (m.end() for m in re.finditer(r"[.?!](?= |$)", buf))
+            cut = next((e for e in ends if MIN_CHARS <= e <= MAX_CHARS), None)
             if cut is None:
                 if len(buf) < MAX_CHARS:
                     break  # wait for the sentence to finish
