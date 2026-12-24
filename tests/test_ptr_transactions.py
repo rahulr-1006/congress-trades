@@ -7,6 +7,7 @@ test needs the `pdf` extra.
 
 import urllib.error
 from argparse import Namespace
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -25,13 +26,14 @@ X = {"id": 25, "owner": 65, "asset": 104, "tx": 263, "date": 327, "notified": 38
 CELL, DETAIL, LINE = 12.0, 11.4, 10.5
 
 
-def header(page=0):
+def header(page=0, tail=("$200?",)):
+    """The table header; `tail` is how pypdf split its last line ("$200?") into runs."""
     labels = [("ID", "id"), ("Owner", "owner"), ("Asset", "asset"), ("Transaction", "tx"),
               ("Date", "date"), ("Notification", "notified"), ("Amount", "amount"),
               ("Cap.", "cap")]
     frags = [Fragment(page, X[col] + 1, 706, 12.6, text) for text, col in labels]
     frags += [Fragment(page, X["notified"] + 1, 695, 12.6, "Date"),
-              Fragment(page, X["cap"] + 1, 683, 12.6, "$200?"),
+              *(Fragment(page, X["cap"] + 1, 683, 12.6, text) for text in tail),
               Fragment(page, 480, 712, CELL, "Filing ID #20000001")]
     return frags
 
@@ -133,6 +135,46 @@ def test_row_without_valid_dates_is_dropped():
     doc = [*header(), *row(650, ["Apple Inc. (AAPL) [ST]"], tx_date="Unknown"),
            *row(600, ["Microsoft Corp (MSFT) [ST]"]), *footnote(500)]
     assert [t.ticker for t in parse_fragments("D1", doc)] == ["MSFT"]
+
+
+def test_lowercase_header_of_older_filings():
+    # Before mid-2022 the header font yields "owner", "asset", ... and sizes 32x larger.
+    doc = [replace(f, size=f.size * 32, text=f.text.lower() if f in header() else f.text)
+           for f in [*header(), *row(650, ["Berkshire Hathaway Inc. New", "(BRK.B) [sT]"]),
+                     *footnote(500)]]
+    [tx] = parse_fragments("D1", doc)
+    assert (tx.asset, tx.ticker, tx.asset_type) == (
+        "Berkshire Hathaway Inc. New (BRK.B)", "BRK.B", "ST")
+
+
+def test_header_last_line_joined_or_missing():
+    # pypdf joined "Gains > $200?" into one run on page 0; page 1's header has no tail line.
+    doc = [*header(0, tail=("Gains > $200?",)), *row(650, ["Apple Inc. (AAPL) [ST]"]),
+           *header(1, tail=()), *row(650, ["Microsoft Corp (MSFT) [ST]"], page=1),
+           *footnote(600, page=1)]
+    assert ptx.has_text_layer(doc)
+    assert [t.ticker for t in parse_fragments("D1", doc)] == ["AAPL", "MSFT"]
+
+
+def test_table_without_footnote_ends_at_next_section():
+    doc = [*header(), *row(650, ["Apple Inc. (AAPL) [ST]"]),
+           Fragment(0, 22, 610, 16.0, "I V D"),
+           Fragment(0, X["asset"], 590, CELL, "Investment Fund 1"),
+           Fragment(0, 22, 570, 16.0, "C  S"),
+           Fragment(0, X["date"], 550, CELL, "12/06/2025")]
+    [tx] = parse_fragments("D1", doc)
+    assert (tx.asset, tx.tx_date) == ("Apple Inc. (AAPL)", date(2025, 1, 2))
+
+
+def test_unparsed_rows_are_counted_in_the_status(monkeypatch):
+    bad = row(650, ["Apple Inc. (AAPL) [ST]"], tx_date="Unknown")
+    good = row(600, ["Microsoft Corp (MSFT) [ST]"])
+    monkeypatch.setattr(ptx, "pdf_fragments", lambda pdf: pdf)
+    status, txs = ptx.read_pdf("D1", [*header(), *bad, *good, *footnote(500)])
+    assert (status, [t.ticker for t in txs]) == ("ok (1 unparsed row)", ["MSFT"])
+    assert ptx.read_pdf("D1", [*header(), *bad, *footnote(500)]) == (
+        "no transactions (1 unparsed row)", [])
+    assert ptx.read_pdf("D1", [*header(), *good, *footnote(500)])[0] == "ok"
 
 
 def test_no_table_no_rows():
