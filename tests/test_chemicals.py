@@ -513,11 +513,13 @@ KEEP|Acme Mining Inc. Common Stock|N|N
     ("ACME LITHIUM HOLDINGS USA", "ACL"),  # legal word before the region
     ("ACME LITHIUM EUROPE", None),  # Europe isn't on the U.S.-arm list
     ("ACME", None),  # never shortened further
+    ("CEMEX USA", "CX"),  # a one-word company name is enough
     ("STAR AMERICA INC", None),  # what is left is an everyday word
     ("AMERICA", None),
 ])
 def test_region_words_are_dropped_only_from_the_end(name, ticker):
     m = TickerMatcher([Listing("ACL", "Acme Lithium Inc. Common Stock", "N"),
+                       Listing("CX", "Cemex, S.A.B. de C.V. Sponsored ADR", "N"),
                        Listing("STR", "Star Corporation Common Stock", "N")]).match(name)
     assert (m and (m.ticker, m.tier)) == (ticker and (ticker, "regional"))
 
