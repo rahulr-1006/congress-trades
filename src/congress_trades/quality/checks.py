@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
 
+from ..backtest.event_study import MAX_ENTRY_WAIT
 from ..ingest.people import Participant, resolve_speakers
 from . import golden
 from .nyse import trading_days
@@ -599,11 +600,6 @@ def price_jumps(conn):
 
 
 # ---------------------------------------------------------------- need more than the tables
-# Same rule as backtest.event_study.MAX_ENTRY_WAIT on branch matching-fixes. Import it from there
-# once the branches are combined, so there is one definition.
-MAX_ENTRY_WAIT = 7  # calendar days
-
-
 def late_entries(conn: sqlite3.Connection, events: Iterable[tuple[str, str]]) -> list[str]:
     """STOP. ``events``: (ticker, decision date). The first price after the decision must come
     within ``MAX_ENTRY_WAIT`` days, or the backtest buys a stock that wasn't trading yet."""

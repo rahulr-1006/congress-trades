@@ -21,8 +21,8 @@ Two checks would stop a run today:
 
 - **`expected_listings`**: UnitedHealth, UPS, United Airlines and United Rentals are missing. The code fix is on
   `matching-fixes`; the list still needs a new download.
-- **`late_entries`**: 25 of 1,582 dev mention events. The backtest fix is on `matching-fixes`
-  (`f41a8eb`), which skips them. Once merged, this can become a WARN that counts skipped events.
+- **`late_entries`**: 25 of 1,582 dev mention events. The backtest now skips these (`f41a8eb`, merged),
+  so this can become a WARN that counts skipped events.
 
 ## The checks
 
@@ -54,6 +54,9 @@ Two checks would stop a run today:
 | `unread_filings` | WARN | Members with scanned filings | 41 |
 | `duplicate_filings` | WARN | Two filings with identical trades | 9 pairs |
 | `price_calendar` | STOP | Missing or impossible trading days, against the NYSE's own holiday rules | ok |
+| `duplicate_hearings` | STOP | Two hearings with the same statements | not run on the audit copy |
+| `price_spikes` | STOP | A large one-day move undone the next day | not run on the audit copy |
+| `price_ends` | WARN | A price history that stops early | not run on the audit copy |
 | `price_values` | STOP | Zero, negative or empty prices | ok |
 | `price_identity` | STOP | One company's prices under two symbols | ok |
 | `price_shift` | STOP | Prices stored a day early or late | ok |
@@ -89,6 +92,27 @@ Real data, broken everywhere at once in memory:
 - **A shifted price in a stock that ignores the market**, such as Coca-Cola or Con Edison.
 - **Another company's prices**, unless that company is stored too. This needs a second price source.
 - **Wrong speakers.** `speakers` finds labels that match nobody, not turns credited to the wrong person.
+
+Probed on the synthetic test database on 2026-12-26. None of these trips a regular check. All but the
+first are noticed by `--snapshot`, and only for rows that were in an earlier snapshot, so none is caught
+when data first loads:
+
+- **Misplaced answers of tasks other than `combined`.** `output_alignment` reads only `combined`. Extra
+  rows are new, so the snapshot doesn't report them either.
+- **A 5-for-4 split.** `price_jumps` looks for ratios from 3-for-2 upwards.
+- **Part of one stock's history shifted a day** (tried with 40%). `price_shift` compares the whole series.
+- **Prices frozen for weeks.** No check looks for a repeated close.
+- **A trade date a year off**, when it still precedes the notice and filing dates.
+- **Empty model answers.** An empty company list passes.
+
+Also:
+
+- **Two hearings' answers swapped.** `invented_companies` can notice it, but it only warns. The synthetic
+  database stops on it only because its company names rotate, so don't count on that.
+- **The limits in `price_shift` (0.2 and 0.15) and `price_jumps` (5%) have no edge tests.** Changing them
+  would not fail a test.
+- **Mentions that are the wrong meaning of a name**, such as "Intel" for intelligence. No check reads the
+  matched text.
 
 ## Speaker details for 2022-23
 
