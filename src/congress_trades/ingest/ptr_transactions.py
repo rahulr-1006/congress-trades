@@ -15,6 +15,9 @@ row. Positions are unambiguous:
   which repeats on every page. Rows start below the header's last line ("$200?").
 - The table ends at the first left-margin line after it: the asset-type footnote or, when
   a filing has none, the next section heading or the certification.
+- Small-caps fonts in older filings scramble letter case inside cells too ("s (partial)",
+  "[sT]", "(LoGM)"), so codes are compared without case. Some of those filings also have
+  no capital-gains column.
 - A row starts at its transaction-type cell (P, S, S (partial), E). The owner code and the
   first line of the asset share that baseline; wrapped lines sit below it, above the
   next row.
@@ -37,12 +40,14 @@ NO_TEXT = "no text layer"  # scanned paper filing
 
 TX_TYPES = {"P": "purchase", "S": "sale", "S (partial)": "partial sale", "E": "exchange"}
 OWNERS = {"SP": "spouse", "JT": "joint", "DC": "dependent child"}
+_TX_BY_LOWER = {code.lower(): code for code in TX_TYPES}
 
 # Header label -> column it starts. "Date" appears twice (under "Notification" too); the
 # topmost one is the transaction date. Compared in lowercase: filings before mid-2022 use a
 # small-caps font whose text comes out as "owner", "asset", ...
 HEADER = {"owner": "owner", "asset": "asset", "transaction": "tx_type", "date": "tx_date",
           "notification": "notified_on", "amount": "amount", "cap.": "cap_gains"}
+_REQUIRED = set(HEADER.values()) - {"cap_gains"}
 # Header lines under the labels ("Type", "Date", "Gains >", "$200?"). pypdf may draw
 # "Gains > $200?" as one run, so tail lines are matched by content.
 _HEADER_TAIL = ("type", "date", "gains", "$200?")
@@ -54,8 +59,11 @@ TABLE_END = ("* For the complete list", "I V D", "I P O", "C S", "I CERTIFY",
 _X_SLACK = 3.0  # cells start a point or two left of their header label
 _Y_SLACK = 2.0  # baseline jitter within one line
 
-_ASSET_TYPE = re.compile(r"^(.*?)\s*\[([A-Za-z]{2})\]\s*$")  # "[gS]" in older filings
-_TICKER = re.compile(r"\(([A-Z][A-Z0-9.$\-]{0,9})\)\s*$")  # "(BRK.B)", preferred "(COF$I)"
+_ASSET_TYPE = re.compile(r"^(.*?)\s*\[([A-Za-z0-9]{2})\]\s*$")  # "[gS]" older, "[5F]" 529
+_TICKER = re.compile(r"\(\s*([A-Z][A-Z0-9.$\-]{0,9})\)\s*$")  # "(BRK.B)", preferred "(COF$I)"
+# Asset types whose trailing parenthetical is a ticker even when its case is scrambled.
+_TICKER_TYPES = ("ST", "OP", "")  # "": some 2018 filings have no type codes
+_ANY_CASE_TICKER = re.compile(_TICKER.pattern, re.IGNORECASE)
 _DAY = "%m/%d/%Y"
 
 
@@ -86,11 +94,15 @@ class Fragment:
 
 
 def require_pypdf() -> None:
-    """Fail before a run starts, not once per document, when the extra is missing."""
+    """Fail before a run starts, not once per document, when the extra is missing or old."""
+    need = "PTR transactions need pypdf 7 or newer: pip install -U -e '.[pdf]'"
     try:
-        import pypdf  # noqa: F401
+        import pypdf
     except ImportError as e:
-        raise RuntimeError("PTR transactions need pypdf: pip install -e '.[pdf]'") from e
+        raise RuntimeError(need) from e
+    # Older releases report wrong text positions, so filings would be recorded as empty.
+    if int(pypdf.__version__.split(".")[0]) < 7:
+        raise RuntimeError(need)
 
 
 def pdf_fragments(pdf: bytes) -> list[Fragment]:
@@ -111,7 +123,9 @@ def pdf_fragments(pdf: bytes) -> list[Fragment]:
 
 
 def has_text_layer(frags: list[Fragment]) -> bool:
-    return any("$200?" in f.text for f in frags)  # last line of the e-filed table header
+    if any("$200?" in f.text for f in frags):  # last line of the e-filed table header
+        return True
+    return any(_header([f for f in frags if f.page == n]) for n in {f.page for f in frags})
 
 
 @dataclass
@@ -138,7 +152,7 @@ def _header(page_frags: list[Fragment]) -> tuple[list[tuple[float, str]], float]
         col = HEADER.get(f.text.lower())
         if col and (col not in found or f.y > found[col].y):
             found[col] = f
-    if len(found) < len(HEADER):
+    if not _REQUIRED <= found.keys():
         return None
     labels_y = max(f.y for f in found.values())
     # No tail line at all (a header cut short) falls back to the label row itself.
@@ -171,12 +185,14 @@ def _table_rows(frags: list[Fragment]) -> list[_Row]:
         columns, top = header
         # Only left-margin text ends the table, so an asset named "I P O..." never does.
         ends = [f.y for f in page if f.y < top and _column_at(columns, f.x) is None
-                and " ".join(f.text.split()).startswith(TABLE_END)]
+                and " ".join(f.text.split()).lower().startswith(
+                    tuple(end.lower() for end in TABLE_END))]
         bottom = max(ends) + _Y_SLACK if ends else float("-inf")
         body = [f for f in page if bottom < f.y < top and not f.text.startswith("Filing ID #")]
         tables.append((columns, body, bool(ends)))
     anchors_by_page = [[f for f in body
-                        if _column_at(columns, f.x) == "tx_type" and f.text in TX_TYPES]
+                        if _column_at(columns, f.x) == "tx_type"
+                        and f.text.lower() in _TX_BY_LOWER]
                        for columns, body, _ in tables]
     sizes = Counter(round(f.size, 1) for anchors in anchors_by_page for f in anchors)
     if not sizes:
@@ -214,11 +230,19 @@ def _amount_bounds(amount: str) -> tuple[int, int | None]:
     return values[0], values[-1]
 
 
+def _ticker(asset: str, asset_type: str) -> str:
+    if m := _TICKER.search(asset):
+        return m.group(1)
+    if asset_type in _TICKER_TYPES and (m := _ANY_CASE_TICKER.search(asset)):
+        symbol = m.group(1).upper()
+        return "" if symbol == "THE" else symbol  # "Walt Disney Company (The)"
+    return ""
+
+
 def _transaction(doc_id: str, seq: int, row: _Row) -> Transaction | None:
     asset, asset_type = row.text("asset"), ""
     if m := _ASSET_TYPE.match(asset):
         asset, asset_type = m.group(1), m.group(2).upper()
-    ticker = _TICKER.search(asset)
     amount = row.text("amount")
     try:
         low, high = _amount_bounds(amount)
@@ -226,15 +250,16 @@ def _transaction(doc_id: str, seq: int, row: _Row) -> Transaction | None:
         notified = datetime.strptime(row.text("notified_on"), _DAY).date()
     except (ValueError, IndexError):
         return None  # a row missing a date or amount is not a reportable transaction
-    owner = row.text("owner")
+    owner = row.text("owner").upper()
+    tx_type = row.text("tx_type")
     return Transaction(
         doc_id=doc_id,
         seq=seq,
         owner=owner if owner in OWNERS else "",
         asset=asset,
         asset_type=asset_type,
-        ticker=ticker.group(1) if ticker else "",
-        tx_type=row.text("tx_type"),
+        ticker=_ticker(asset, asset_type),
+        tx_type=_TX_BY_LOWER.get(tx_type.lower(), tx_type),
         tx_date=tx_date,
         notified_on=notified,
         amount=amount,

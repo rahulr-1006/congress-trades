@@ -147,6 +147,48 @@ def test_lowercase_header_of_older_filings():
         "Berkshire Hathaway Inc. New (BRK.B)", "BRK.B", "ST")
 
 
+def test_scrambled_case_in_small_caps_cells():
+    doc = [*header(),
+           *row(650, ["LogMein, Inc. (LoGM) [sT]"], tx="p", owner="sP"),
+           *row(600, ["Cigna Corporation (CI) [sT]"], tx="s (partial)"),
+           *row(550, ["Fiserv, Inc. (FIsV) [oP]"], tx="s"),
+           *row(500, ["Apple Inc. (aaPl) [ST]"], tx="e"),
+           *footnote(400)]
+    assert [(t.tx_type, t.owner, t.ticker, t.asset_type) for t in parse_fragments("D1", doc)] == [
+        ("P", "SP", "LOGM", "ST"), ("S (partial)", "", "CI", "ST"),
+        ("S", "", "FISV", "OP"), ("E", "", "AAPL", "ST")]
+
+
+def test_ticker_without_a_type_code_and_with_a_stray_space():
+    doc = [*header(), *row(650, ["Schlumberger N.V. (Slb)"]),
+           *row(600, ["CVS Health Corporation ( CVS) [ST]"]), *footnote(500)]
+    assert [t.ticker for t in parse_fragments("D1", doc)] == ["SLB", "CVS"]
+
+
+def test_mixed_case_parenthetical_is_not_a_ticker_outside_stocks():
+    doc = [*header(), *row(650, ["BTC (Bitcoin) [CT]"]),
+           *row(600, ["Walt Disney Company (The) [ST]"]),
+           *row(550, ["Virginia College Fund (Growth) [5F]"]), *footnote(500)]
+    assert [(t.ticker, t.asset_type) for t in parse_fragments("D1", doc)] == [
+        ("", "CT"), ("", "ST"), ("", "5F")]
+
+
+def test_header_without_capital_gains_column(monkeypatch):
+    no_cap = [f for f in header() if f.text not in ("Cap.", "$200?")]
+    doc = [*no_cap, *row(650, ["Equifax, Inc. (EFX) [ST]"], amount=["$985.93"]), *footnote(500)]
+    monkeypatch.setattr(ptx, "pdf_fragments", lambda pdf: pdf)
+    status, [tx] = ptx.read_pdf("D1", doc)
+    assert (status, tx.ticker, tx.amount_low) == ("ok", "EFX", 985)
+
+
+def test_lowercased_section_heading_still_ends_the_table():
+    doc = [*header(), *row(650, ["Apple Inc. (AAPL) [ST]"]),
+           Fragment(0, 22, 610, 16.0, "i V D"),
+           Fragment(0, X["asset"], 590, CELL, "Investment Fund 1")]
+    [tx] = parse_fragments("D1", doc)
+    assert tx.asset == "Apple Inc. (AAPL)"
+
+
 def test_header_last_line_joined_or_missing():
     # pypdf joined "Gains > $200?" into one run on page 0; page 1's header has no tail line.
     doc = [*header(0, tail=("Gains > $200?",)), *row(650, ["Apple Inc. (AAPL) [ST]"]),
@@ -200,6 +242,15 @@ def test_pdf_decrypts_and_parses_across_a_page_break():
     assert txs[1].amount == "$50,001 - $100,000"
     assert txs[4].asset == "Solstice Advanced Materials Inc. - Common Stock (SOLS)"
     assert txs[0].asset == "Alphabet Inc. - Class C Capital Stock (GOOG)"
+
+
+def test_old_pypdf_is_refused_before_anything_is_recorded(monkeypatch):
+    pypdf = pytest.importorskip("pypdf")
+    monkeypatch.setattr(pypdf, "__version__", "6.10.0")
+    with pytest.raises(RuntimeError, match="7 or newer"):
+        ptx.require_pypdf()
+    monkeypatch.setattr(pypdf, "__version__", "7.0.0")
+    ptx.require_pypdf()
 
 
 def test_pdf_without_text_layer_is_reported_not_parsed(monkeypatch):
