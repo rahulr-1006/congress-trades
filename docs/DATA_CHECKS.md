@@ -109,8 +109,6 @@ Also:
 
 - **Two hearings' answers swapped.** `invented_companies` can notice it, but it only warns. The synthetic
   database stops on it only because its company names rotate, so don't count on that.
-- **The limits in `price_shift` (0.2 and 0.15) and `price_jumps` (5%) have no edge tests on this
-  branch.** Commit `20fb85e` on `matching-fixes` adds them.
 - **Mentions that are the wrong meaning of a name**, such as "Intel" for intelligence. No check reads the
   matched text.
 
