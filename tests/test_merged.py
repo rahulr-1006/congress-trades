@@ -216,3 +216,72 @@ def test_chemical_and_pesticide_links(sources, tmp_path):
         ("tri", 0, "2025-12-31", None, 1), ("ppis", 1, "2001-02-03", None, 1)]
     assert [r for r in merged.execute(KNOWN, {"company": company(merged, "BA"),
                                               "day": "2030-01-01"}) if r[0] == "link"] == []
+
+
+def log_of(conn, join):
+    return dict(conn.execute("SELECT reason, rows FROM join_log WHERE join_name = ?", (join,)))
+
+
+def test_orphans_are_counted_not_lost(sources, tmp_path):
+    c = sqlite3.connect(sources.db)
+    c.execute("INSERT INTO ptr_transactions SELECT 'ghost', 0, owner, asset, asset_type, ticker, "
+              "tx_type, tx_date, notified_on, amount, amount_low, amount_high FROM "
+              "ptr_transactions WHERE doc_id = 'early' AND seq = 1")
+    c.execute("INSERT INTO model_outputs (package_id, seq, task, model, output, created_at) "
+              "VALUES ('H1', 99, 'combined', 'm', '{}', 't')")
+    c.commit()
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    merged = sqlite3.connect(out)
+    assert log_of(merged, "trade_to_company")["no_filing"] == 1
+    assert log_of(merged, "evidence_to_company")["no_filing"] == 1
+    assert log_of(merged, "model_answer_to_turn") == {"matched": 2, "no_statement": 1}
+
+
+@pytest.mark.parametrize("table, times", [("listing_evidence", 2), ("trade", 0),
+                                          ("model_answer", 0), ("company", 1)])
+def test_a_join_that_adds_or_loses_rows_stops_the_build(sources, tmp_path, monkeypatch, table,
+                                                        times):
+    add, done = build.Build.add, []
+
+    def faulty(self, name, row):
+        repeat = times if name == table and not done else 1
+        done.extend([name] if name == table else [])
+        for _ in range(repeat):
+            add(self, name, row)
+
+    monkeypatch.setattr(build.Build, "add", faulty)
+    problems = build.build(sources, tmp_path / "m.db")
+    assert ("fan_out" in problems) == (times != 1)
+
+
+def test_a_suspected_documents_answer_has_no_day(sources, tmp_path):
+    c = sqlite3.connect(sources.db)
+    c.execute("INSERT INTO model_outputs (package_id, seq, task, model, output, created_at) "
+              "VALUES ('H1', 1, 'combined', 'm', '{}', 't')")
+    c.commit()
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    assert one(sqlite3.connect(out), "SELECT happened_on FROM model_answer WHERE seq = 1"
+               ) == (None,)
+
+
+def test_a_symbol_of_two_companies_is_logged_as_conflict(sources, tmp_path):
+    c = sqlite3.connect(sources.db)
+    c.execute("UPDATE tickers SET name = 'Boeing Company Common Stock' WHERE symbol = 'BA'")
+    c.execute("INSERT INTO filings VALUES ('old','Ann','Hill','TX01',2012,'2012-05-01')")
+    c.execute("INSERT INTO ptr_documents VALUES ('old','ok',1)")
+    c.execute("INSERT INTO ptr_transactions VALUES ('old',0,'','Bygone Airways (BA)','ST','BA',"
+              "'P','2012-04-05','2012-04-06','$1,001 - $15,000',1001,15000)")
+    c.commit()
+    c.close()
+    # A dated filing against an undated listing loses, unless a symbol file dates the holder.
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "nasdaqlisted.txt").write_text(
+        "Symbol|Security Name|ETF|Test Issue\nBA|Boeing Company Common Stock|N|N\n")
+    (files / "otherlisted.txt").write_text("ACT Symbol|Security Name|ETF|Test Issue\n")
+    sources.symbol_files = files
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    assert log_of(sqlite3.connect(out), "mention_to_company")["conflict"] == 2

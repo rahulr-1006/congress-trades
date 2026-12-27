@@ -12,9 +12,30 @@ def accounting(conn) -> list[str]:
         "HAVING SUM(rows) <> MIN(rows_in)")]
 
 
+# Reasons whose rows are deliberately not written. Every other reason writes one row each, so an
+# unmatched trade, say, is still in ``trade`` with no company.
+_DROPPED = {"no_filing", "no_hearing", "no_statement"}  # the parent row is missing
+NOT_WRITTEN = {
+    "mention_to_company": {"blocked_word", "conflict", "unlisted", "no_listing",
+                           "same_company_twice"},
+    "price_to_company": {"conflict", "unlisted", "bad_price"},
+    "exposure_name_to_company": {"unresolved", "opposite_directions", "same_company_twice",
+                                 "unlisted_at_run"},
+}
+
+
 def fan_out(conn) -> list[str]:
-    return [f"{j}: {o} rows out of {i}" for j, i, o in conn.execute(
-        "SELECT DISTINCT join_name, rows_in, rows_out FROM join_log WHERE rows_out <> rows_in")]
+    """Rows in the built table against rows that should have been written: lost or added."""
+    out, expected = [], {}
+    for join, reason, rows, rows_in, rows_out in conn.execute(
+            "SELECT join_name, reason, rows, rows_in, rows_out FROM join_log"):
+        expected.setdefault(join, [rows_in, rows_out])
+        if reason in _DROPPED | NOT_WRITTEN.get(join, set()):
+            expected[join][0] -= rows
+    for join, (want, got) in expected.items():
+        if want != got:
+            out.append(f"{join}: {got} rows written, {want} expected")
+    return out
 
 
 def orphans(conn) -> list[str]:

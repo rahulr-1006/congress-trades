@@ -30,6 +30,7 @@ BENCHMARK = "SPY"  # an ETF, so it is in no listing source
 BENCHMARK_ID = "BENCHMARK"
 LONG_STATEMENT = 20_000
 MODEL_SEES = 6_000
+NO_FILING = "doc_id NOT IN (SELECT doc_id FROM filings)"
 BLOCKED_MATCHES = {"nice", "black hills"}  # false or unconfirmed in the hand check
 CUTOFFS = {"llama-3.1": "2023-12-31"}  # only documented cutoffs; see docs/BACKLOG.md
 
@@ -59,12 +60,18 @@ class Build:
         self.out.execute(f"INSERT INTO {table} ({','.join(row)}) VALUES ({marks})",
                          list(row.values()))
 
-    def log(self, join: str, counts: Counter) -> None:
-        total = sum(counts.values())
-        for reason, n in (+counts).items():  # "+" drops zeros
+    def count(self, sql: str, *args) -> int:
+        return self.old.execute(sql, args).fetchone()[0]
+
+    def written(self, table: str, where: str = "1", *args) -> int:
+        return self.out.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", args).fetchone()[0]
+
+    def log(self, join: str, counts: Counter, rows_in: int, rows_out: int) -> None:
+        """``rows_in`` is counted from the source and ``rows_out`` from the built table, never
+        from ``counts``, so that ``checks`` can see rows a join lost or added."""
+        for reason, n in ((+counts).items() or [("matched", 0)]):  # "+" drops zeros
             self.add("join_log", {"build_id": self.build_id, "join_name": join, "reason": reason,
-                                  "rows": n, "rows_in": total,
-                                  "rows_out": total})
+                                  "rows": n, "rows_in": rows_in, "rows_out": rows_out})
 
     # ------------------------------------------------------------ companies
     def evidence(self) -> list[listings.Evidence]:
@@ -84,6 +91,10 @@ class Build:
 
     def companies(self) -> None:
         evidence = self.evidence()
+        stock = "asset_type = 'ST' AND ticker <> ''"
+        rows_in = (self.count("SELECT COUNT(*) FROM tickers")
+                   + sum(x.source == "symbol_file" for x in evidence)  # the parsed files
+                   + self.count(f"SELECT COUNT(*) FROM ptr_transactions WHERE {stock}"))
         for x in evidence:
             self.add("listing_evidence", {
                 "source": x.source, "symbol": x.symbol, "name_as_printed": x.name,
@@ -98,7 +109,8 @@ class Build:
         self.ids = ids
         self.by_symbol: dict[str, list[listings.Group]] = defaultdict(list)
         self.listing_id: dict[tuple[str, str], int] = {}
-        count = Counter()
+        count = Counter(no_filing=self.count(
+            f"SELECT COUNT(*) FROM ptr_transactions WHERE {stock} AND " + NO_FILING))
         self.conflicting_refs = set()
         for i, g in enumerate(groups, 1):
             best = g.best
@@ -113,7 +125,7 @@ class Build:
                 self.conflicting_refs |= {x.ref for x in g.items if x.source == "house_filing"}
             count["matched" if g.company_id else "conflict" if g.conflict else "no_name"] += \
                 len(g.items)
-        self.log("evidence_to_company", count)
+        self.log("evidence_to_company", count, rows_in, self.written("listing_evidence"))
 
     def company_of(self, symbol: str, day: str | None = None) -> tuple[str | None, str]:
         """By symbol: the listing seen around ``day``, else the only company ever seen."""
@@ -175,7 +187,10 @@ class Build:
         index = MentionIndex(
             Listing(g.symbol, g.best.name, "")
             for groups in self.by_symbol.values() for g in groups if g.company_id)
-        turns, found = Counter(), Counter()
+        turns = Counter(no_hearing=self.count(
+            "SELECT COUNT(*) FROM statements WHERE package_id NOT IN "
+            "(SELECT package_id FROM hearings)"))
+        found, hits = Counter(), 0
         for p, (held, pub) in self.days.items():
             rows = self.rows("SELECT seq, speaker, text FROM statements WHERE package_id = ? "
                              "ORDER BY seq", p)
@@ -200,11 +215,15 @@ class Build:
                     "person_id": self.person_of[p, who.role, who.name] if who else None,
                     "person_match": match, "kind": "document_suspected" if document else "speech",
                     "n_chars": len(text), "happened_on": happened, "public_on": pub})
-                for symbol, words in index.find(text, surnames).items():
-                    company = self.company_of(symbol)[0]
+                mentioned = index.find(text, surnames)
+                hits += len(mentioned)
+                for symbol, words in mentioned.items():
+                    company, how = self.company_of(symbol)
                     if words.lower() in BLOCKED_MATCHES:
                         found["blocked_word"] += 1
-                    elif not company or (symbol, company) not in self.listing_id:
+                    elif not company:
+                        found[how] += 1  # "conflict" or "unlisted"
+                    elif (symbol, company) not in self.listing_id:
                         found["no_listing"] += 1
                     else:
                         cur = self.out.execute(
@@ -214,8 +233,9 @@ class Build:
                             (p, seq, company, self.listing_id[symbol, company], words,
                              self.src.matcher_version, happened, pub))
                         found["matched" if cur.rowcount else "same_company_twice"] += 1
-        self.log("turn_to_person", turns)
-        self.log("mention_to_company", found)
+        self.log("turn_to_person", turns, self.count("SELECT COUNT(*) FROM statements"),
+                 self.written("turn"))
+        self.log("mention_to_company", found, hits, self.written("mention"))
 
     # ------------------------------------------------------------ trades
     def filers(self) -> None:
@@ -229,14 +249,17 @@ class Build:
                                "person_id": pid, "match_rule": rule})
             self.filer[first, last, sd] = (i, pid)
             count["matched" if member else rule] += 1
-        self.log("filer_to_person", count)
+        self.log("filer_to_person", count, self.count(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT first, last, state_district FROM filings)"),
+            self.written("filer"))
 
     def trades(self) -> None:
         cols = ("doc_id seq owner asset asset_type ticker tx_type tx_date notified_on amount "
                 "amount_low amount_high").split()
         kept: dict[tuple, str] = {}
         nth: Counter = Counter()
-        count, dups = Counter(), Counter()
+        orphans = self.count("SELECT COUNT(*) FROM ptr_transactions WHERE " + NO_FILING)
+        count, dups = Counter(no_filing=orphans), Counter(no_filing=orphans)
         # Earliest public first, so the row kept is never one filed later.
         for *values, filed, first, last, sd in self.rows(
                 f"SELECT {', '.join('t.' + c for c in cols)}, filing_date, first, last, "
@@ -271,8 +294,9 @@ class Build:
                 "happened_on": None if flag else t["tx_date"], "tx_date_as_filed": t["tx_date"],
                 "notified_on": t["notified_on"], "public_on": filed, "date_flag": flag,
                 "duplicate_of": duplicate})
-        self.log("trade_to_company", count)
-        self.log("trade_to_duplicate", dups)
+        rows_in = self.count("SELECT COUNT(*) FROM ptr_transactions")
+        self.log("trade_to_company", count, rows_in, self.written("trade"))
+        self.log("trade_to_duplicate", dups, rows_in, self.written("trade"))
 
     # ------------------------------------------------------------ prices, answers, links
     def prices(self) -> None:
@@ -288,29 +312,40 @@ class Build:
                 count["matched"] += 1
                 self.add("price", {"company_id": company, "symbol": symbol, "adj_close": close,
                                    "happened_on": day, "public_on": day, "source": "yahoo"})
-        self.log("price_to_company", count)
+        self.log("price_to_company", count, self.count("SELECT COUNT(*) FROM prices"),
+                 self.written("price"))
 
     def answers(self) -> None:
         resolver = NameResolver(
             Listing(g.symbol, g.best.name, "")
             for groups in self.by_symbol.values() for g in groups if g.company_id)
-        count, names = Counter(), Counter()
+        names, named = Counter(), 0
+        count = Counter(no_statement=self.count(
+            "SELECT COUNT(*) FROM model_outputs m WHERE NOT EXISTS (SELECT 1 FROM statements s "
+            "WHERE s.package_id = m.package_id AND s.seq = m.seq) OR m.package_id NOT IN "
+            "(SELECT package_id FROM hearings)"))
         for i, p, seq, task, model, output, created, n in self.rows(
                 "SELECT m.id, package_id, seq, task, model, output, created_at, length(s.text) "
-                "FROM model_outputs m JOIN statements s USING (package_id, seq)"):
+                "FROM model_outputs m JOIN statements s USING (package_id, seq) "
+                "WHERE package_id IN (SELECT package_id FROM hearings)"):
             held, pub = self.days[p]
             cutoff = next((d for k, d in CUTOFFS.items() if model.lower().startswith(k)), None)
             self.add("model_answer", {
                 "id": i, "package_id": p, "seq": seq, "task": task, "model": model,
                 "output": output, "created_at": created, "truncated": int(n > MODEL_SEES),
-                "knowledge_cutoff": cutoff, "happened_on": held, "public_on": pub})
+                "knowledge_cutoff": cutoff, "public_on": pub,
+                # A suspected document's day is unknown, as for its turn.
+                "happened_on": None if n > LONG_STATEMENT else held})
             count["matched"] += 1
             if task == "exposure":
-                self.exposure(resolver, i, p, seq, held, json.loads(output), names)
-        self.log("model_answer_to_turn", count)
-        self.log("exposure_name_to_company", names)
+                answer = json.loads(output)
+                named += len(answer.get("exposures", [])) + len(answer.get("unlisted", []))
+                self.exposure(resolver, i, p, seq, answer, names)
+        self.log("model_answer_to_turn", count, self.count("SELECT COUNT(*) FROM model_outputs"),
+                 self.written("model_answer"))
+        self.log("exposure_name_to_company", names, named, self.written("exposure_link"))
 
-    def exposure(self, resolver, answer, package, seq, held, output, count) -> None:
+    def exposure(self, resolver, answer, package, seq, output, count) -> None:
         count["unlisted_at_run"] += len(output.get("unlisted", []))
         mentioned = {r[0] for r in self.out.execute(
             "SELECT company_id FROM mention WHERE package_id = ? AND seq = ?", (package, seq))}
@@ -341,12 +376,16 @@ class Build:
                 continue
             count = Counter()
             with (folder / name).open(newline="", encoding="utf-8") as fh:
+                rows_in = sum(1 for row in csv.reader(fh) if row) - 1  # less the header
+            before = self.written("company_link")
+            with (folder / name).open(newline="", encoding="utf-8") as fh:
                 for r in csv.DictReader(fh):
                     company = self.company_of(r["ticker"])[0] if r["ticker"] else None
                     count["matched" if company else
                           "ticker_unmatched" if r["ticker"] else "no_ticker"] += 1
                     self.add("company_link", _link(name, r, company))
-            self.log(f"{name.removesuffix('.csv')}_to_company", count)
+            self.log(f"{name.removesuffix('.csv')}_to_company", count, rows_in,
+                     self.written("company_link") - before)
 
     def run(self) -> None:
         for step in (self.companies, self.hearings, self.people, self.turns_and_mentions,

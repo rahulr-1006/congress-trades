@@ -18,6 +18,11 @@ How the build differs from, or fills in, the text below:
 - Filers are matched against the `congress-legislators` list, so most no longer depend on hearing lists.
 - Trades that aren't stock are counted as `not_stock`. SPY has its own company ID, `BENCHMARK`.
 - Witnesses and members without a bioguide ID are one person per hearing, not merged by name.
+- A row whose parent is missing (a trade with no filing, an answer with no statement) is not written and
+  is counted as `no_filing`, `no_hearing` or `no_statement`.
+- An answer about a suspected document has no `happened_on`, like its turn.
+- **`exposure_link` will be empty in a real build.** The exposure answers are in
+  `runs/exposure-review/review.db`, not in `audit.db`, and nothing imports them yet.
 - `listing_decisions.csv` starts empty, so renames such as Square and Block show up as conflicts to review.
 
 Numbers come from the audit copy. No returns were computed.
@@ -349,8 +354,8 @@ build. They are added to `quality/checks.py` in the same registry, each with a c
 
 | Test | Passes when | On failure |
 | --- | --- | --- |
-| Accounting | `rows_in` equals the sum of `rows` over all reasons | STOP |
-| No fan-out | `rows_out` equals `rows_in`; a join adds no rows | STOP |
+| Accounting | `rows_in`, counted from the source, equals the sum of `rows` over all reasons | STOP |
+| No fan-out | `rows_out`, counted in the built table, equals `rows_in` less the reasons that deliberately write nothing (`merged/checks.py`) | STOP |
 | No orphans | Every non-empty ID exists in its parent table | STOP |
 | Dates | `public_on >= happened_on`, and no child is public before its parent | STOP |
 | No lookahead | Adding rows with `public_on > :day` leaves the as-of result unchanged | STOP |
