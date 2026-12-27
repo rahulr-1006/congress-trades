@@ -13,10 +13,7 @@ from congress_trades.market.tickers import Listing, NameResolver
 from congress_trades.signals import lobbying
 from congress_trades.store import Store
 
-spec = importlib.util.spec_from_file_location(
-    "lobbying_test_script", Path(__file__).parents[1] / "scripts" / "lobbying_test.py")
-script = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(script)
+SCRIPT = Path(__file__).parents[1] / "scripts" / "lobbying_test.py"
 
 HELD = date(2023, 6, 1)
 
@@ -226,7 +223,17 @@ def test_a_company_counts_once_and_unjudged_is_refused():
         lobbying.score(actions, none, none, sugg, {sugg[0]: "yes", sugg[1]: ""})
 
 
+def load_script():
+    if not SCRIPT.exists():  # scripts/mutation_test.py copies only src/ and tests/
+        pytest.skip("scripts/ is not here")
+    spec = importlib.util.spec_from_file_location("lobbying_test_script", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
 def test_script_runs_every_step_offline(tmp_path):
+    script = load_script()
     review, out = tmp_path / "review", tmp_path / "out"
     review.mkdir()
     its = items()
@@ -279,3 +286,53 @@ def test_script_runs_every_step_offline(tmp_path):
     (out / "actions.json").write_text(json.dumps(drawn))
     with pytest.raises(ValueError, match="was searched with"):
         script.search(args, get)
+
+
+def test_vowel_y_and_any_issue_or_term():
+    assert lda.forms("alloy") == ["alloy", "alloys"]
+    two = lda.LobbyingFiling("a", "c", "US", date(2023, 1, 1), ("Taxes", "PFAS rules"))
+    assert lda.keep(two, ["PFAS"], HELD)
+    assert lobbying.same_product(["cobalt", "lithium"], ["lithium"])
+
+
+def test_missing_client_name_is_blank():
+    filing = lda.parse_page(page(row("a") | {"client": {"name": None, "country": None}}))[0][0]
+    assert (filing.client, filing.client_country) == ("", "")
+
+
+def test_a_foreign_next_page_is_never_requested():
+    urls = []
+    with pytest.raises(ValueError):
+        lda.search(["PFAS"], HELD,
+                   lambda url: urls.append(url) or page(nxt="https://elsewhere.example/"))
+    assert len(urls) == 1
+
+
+def test_an_action_without_a_product_is_not_drawn():
+    its = items(31, subject=lambda i: "  " if i == 0 else f"chemical{i:02d}")
+    assert "CHRG-00#1" not in [a["id"] for a in lobbying.draw_actions(its, answered(its), seed=1)]
+
+
+def test_outputs_do_not_depend_on_input_order():
+    names = ["Zed Council", "Yak LLC", "Abe LLC"]
+    resolver = NameResolver([Listing("ZZ", "Zulu Inc. Common Stock", "N"),
+                             Listing("AA", "Alpha Inc. Common Stock", "N")])
+    f = [lda.LobbyingFiling(c, c, "US", HELD, ()) for c in [*names, "Zulu", "Alpha"]]
+    matched, dropped = lobbying.match_clients(f, resolver)
+    assert list(matched) == ["AA", "ZZ"] and list(dropped) == sorted(names)
+    assert dropped["Yak LLC"] == "private or unmatched"
+    one = {"a": ["X", "Y"], "b": ["Z", "W"]}
+    other = {"b": ["W", "Z"], "a": ["Y", "X"]}
+    assert lobbying.draw_suggestions(one, seed=5) == lobbying.draw_suggestions(other, seed=5)
+
+
+def test_interval_values():
+    assert lobbying.wilson(1, 2) == pytest.approx((0.0945, 0.9055), abs=1e-4)
+    assert scored()["interval"] == lobbying.wilson(40, 50)
+
+
+def test_no_model_companies_means_no_keep():
+    suggestions = [("a", f"N{i}") for i in range(50)]
+    out = lobbying.score([{"id": "a", "companies": {}}], {"a": []}, {"a": []},
+                         suggestions, dict.fromkeys(suggestions, "yes"))
+    assert out["decision"] == "drop"
