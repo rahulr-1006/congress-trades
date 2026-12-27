@@ -173,7 +173,7 @@ CREATE TABLE trade (
   tx_date_as_filed TEXT NOT NULL, notified_on TEXT NOT NULL,
   public_on TEXT NOT NULL,              -- filing date
   date_flag TEXT,
-  duplicate_of TEXT,                    -- doc_id#seq of the row kept
+  duplicate_of TEXT,                    -- doc_id#seq of the row kept: the earliest public one
   PRIMARY KEY (doc_id, seq)
 );
 CREATE TABLE price (
@@ -191,7 +191,7 @@ CREATE TABLE model_answer (
   task TEXT NOT NULL, model TEXT NOT NULL, output TEXT NOT NULL,
   created_at TEXT NOT NULL,
   truncated INTEGER NOT NULL,
-  knowledge_cutoff TEXT NOT NULL,
+  knowledge_cutoff TEXT,               -- NULL when no official cutoff is known
   happened_on TEXT, public_on TEXT NOT NULL
 );
 CREATE TABLE company_link (
@@ -228,6 +228,11 @@ and only if that close is within 7 days (`MAX_ENTRY_WAIT`).
 SELECT 'mention' AS fact, happened_on, public_on, package_id || '#' || seq AS ref
   FROM mention WHERE company_id = :company AND public_on <= :day AND review <> 'false'
 UNION ALL
+SELECT 'model_answer', a.happened_on, a.public_on, CAST(a.id AS TEXT)
+  FROM model_answer a JOIN mention m USING (package_id, seq)
+ WHERE m.company_id = :company AND m.review <> 'false'
+   AND a.public_on <= :day AND m.public_on <= :day
+UNION ALL
 SELECT 'trade', happened_on, public_on, doc_id || '#' || seq
   FROM trade WHERE company_id = :company AND public_on <= :day AND duplicate_of IS NULL
 UNION ALL
@@ -241,6 +246,16 @@ SELECT happened_on, adj_close FROM price
  ORDER BY happened_on LIMIT 1;
 ```
 
+A model answer has no `company_id`. It reaches a company only through a `mention` of the same statement,
+the same grounding rule scoring uses: a company the model names but the matcher didn't find never counts.
+One statement can mention several companies, so a reader must take that company's entry from `output`.
+A test that needs a model whose knowledge ends before the hearing also requires
+`knowledge_cutoff < happened_on`. `NULL` fails that, so answers with an unknown cutoff (Qwen2.5, see
+[BACKLOG.md](BACKLOG.md)) are never used in such a test.
+
+Of duplicate trades, the row kept is the one with the earliest `public_on`, ties broken by `doc_id` then
+`seq`. Keeping a later filing would hide a trade that was already public.
+
 The live view replaces the hearing's `public_on` with `live_public_on` and leaves out suspected
 documents. It is a separate query, never a fallback.
 
@@ -248,7 +263,7 @@ Two kinds of hindsight remain, and both must be reported with any result:
 
 - **Which names are searched.** A name known only from filings is searched because a member traded it,
   perhaps after the hearing. Report results with and without those names.
-- **What the model knows.** `knowledge_cutoff` marks it; the query can't remove it.
+- **What the model knows.** `knowledge_cutoff` marks it where known; the query above doesn't filter on it.
 
 ## When two sources disagree about a listing
 
@@ -294,11 +309,12 @@ build. They are added to `quality/checks.py` in the same registry, each with a c
 | --- | --- |
 | Evidence to company | A reused symbol (SI) gives two companies; a rename (FB, META) gives one |
 | Trade to company | A trade filed before a symbol changed hands goes to the old company |
+| Trade to duplicate | A later refiling never hides the earlier row: the trade stays visible from its first filing day |
 | Trade to filer to person | Two members with one surname and state stay `several`, not the first found |
 | Turn to person | Two members named Carter at one hearing stay `several` |
 | Mention to turn and company | "Nice to see you" gives no mention; a suspected document has no `happened_on` |
 | Price to company | The entry query returns nothing when the first price is 8 days later |
-| Model answer to turn | Answers moved by one statement fail `output_alignment` |
+| Model answer to turn | Answers moved by one statement fail `output_alignment`; a `NULL` cutoff never passes the cutoff filter |
 | Link to company | A `current_owner_only` link never appears in the as-of result |
 
 ## Hand check of the names from filings
