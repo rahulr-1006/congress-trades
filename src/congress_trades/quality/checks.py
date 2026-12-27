@@ -147,7 +147,8 @@ def allowed_values(conn):
 
 
 DATES = [("hearings", "held_on"), ("hearings", "published_on"), ("filings", "filing_date"),
-         ("ptr_transactions", "tx_date"), ("ptr_transactions", "notified_on"), ("prices", "day")]
+         ("ptr_transactions", "tx_date"), ("ptr_transactions", "notified_on"), ("prices", "day"),
+         ("price_coverage", "start"), ("price_coverage", "end")]
 
 
 @check(STOP, "A date in another format sorts and compares wrongly.")
@@ -457,10 +458,11 @@ def duplicate_filings(conn):
 
 # ---------------------------------------------------------------- prices
 def _prices(conn) -> dict[str, dict[str, float]]:
-    """Usable prices only. ``price_values`` reports the rest."""
+    """Usable prices only. ``price_values`` and ``date_format`` report the rest."""
     out: dict[str, dict[str, float]] = defaultdict(dict)
     for s, d, p in conn.execute("SELECT symbol, day, adj_close FROM prices WHERE "
                                 "typeof(adj_close) IN ('real', 'integer') AND adj_close > 0 "
+                                "AND day IS date(day) AND length(day) = 10 "
                                 "ORDER BY symbol, day"):
         out[s][d] = p
     return out
@@ -504,7 +506,8 @@ def price_ends(conn):
         return []
     last = max(max(v) for v in px.values())
     out = []
-    for s, end in _rows(conn, "SELECT symbol, end FROM price_coverage ORDER BY symbol"):
+    for s, end in _rows(conn, "SELECT symbol, end FROM price_coverage "
+                                  "WHERE end IS date(end) ORDER BY symbol"):
         if s not in px:
             out.append(f"{s}: no prices, though marked as downloaded")
         elif (date.fromisoformat(min(end, last)) - date.fromisoformat(max(px[s]))).days > 7:
