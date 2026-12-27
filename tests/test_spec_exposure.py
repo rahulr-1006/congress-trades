@@ -58,7 +58,7 @@ EFFECT = {"restrict": ("negative", "negative"), "support": ("positive", "positiv
           "restrict_imports": ("positive", "negative")}
 
 
-@pytest.mark.parametrize("action, link", product(EFFECT, ("producer", "user", "none")))
+@pytest.mark.parametrize("action, link", list(product(EFFECT, ("producer", "user", "none"))))
 def test_direction_table(action, link):
     out, _ = run(Script(action, link=link))
     if link == "none":

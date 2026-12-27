@@ -51,7 +51,7 @@ def db():
                    "VALUES (?,?,?,?,?,?)", (pid, s, "combined", "m.gguf",
                                             json.dumps({"companies": [company]}), "2026-01-01"))
 
-    listed = {s: f"{s} Listed Inc. Common Stock" for s in checks.EXPECTED}
+    listed = {s: f"{word} Listed Inc. Common Stock" for s, word in checks.EXPECTED.items()}
     listed |= {s: f"{n} Company Common Stock" for s, n in NAMES.items()}
     listed |= {f"OLD{i}": f.split("|")[0] for i, f in enumerate(checks.FORMER)}
     conn.executemany("INSERT INTO tickers VALUES (?,?,'N')", listed.items())
@@ -79,6 +79,7 @@ def db():
 
 
 SOURCE = types.SimpleNamespace(
+    MOVES=[],
     FILING_ROWS={"20000000": 5},
     TRADES=[("20000000", "SP", "BA", "S", "2023-04-03", "2023-05-02", "$1,001 - $15,000")],
     HEARINGS=[("CHRG-118hhrg0", "2023-03-01", "2023-06-10")],
@@ -243,6 +244,15 @@ BROKEN = {
                                "WHERE doc_id = '20000000' AND seq = 0")),
     "speaker is empty": (
         "required_values", sql(f"UPDATE statements SET speaker = '' WHERE {H0} AND seq = 0")),
+    # The testing session's second list.
+    "same hearing under two ids": (
+        "duplicate_hearings", sql("INSERT INTO statements SELECT 'CHRG-118hhrg9', seq, speaker, "
+                                  f"text FROM statements WHERE {H0}")),
+    "download stopped early": (
+        "price_ends", sql("DELETE FROM prices WHERE symbol = 'BA' AND day > '2023-06-01'")),
+    "one price in cents": (
+        "price_spikes", sql("UPDATE prices SET adj_close = adj_close * 100 "
+                            "WHERE symbol = 'BA' AND day = '2023-05-10'")),
     # Structure, and the problems the audit found.
     "a column is missing": ("schema", sql("ALTER TABLE hearings DROP COLUMN committee_id")),
     "duplicate statement": (
