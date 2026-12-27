@@ -1,0 +1,176 @@
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from congress_trades.merged import build, checks
+from congress_trades.merged.schema import SCHEMA
+from congress_trades.store import SCHEMA as SOURCE_SCHEMA
+
+DOC = Path(__file__).parents[1] / "docs" / "DATASET_DESIGN.md"
+SQL = re.findall(r"```sql\n(.*?)```", DOC.read_text(), re.S)
+KNOWN, ENTRY = [q for q in SQL[1].split(";") if "SELECT" in q]
+
+
+def _member(bio, last, district, first="Ann"):
+    return {"id": {"bioguide": bio}, "name": {"first": first, "last": last},
+            "terms": [{"type": "rep", "state": "TX", "district": district,
+                       "start": "2021-01-03", "end": "2027-01-03"}]}
+
+
+@pytest.fixture
+def sources(tmp_path):
+    db = tmp_path / "source.db"
+    c = sqlite3.connect(db)
+    c.executescript(SOURCE_SCHEMA)
+    add = c.executemany
+    add("INSERT INTO tickers VALUES (?,?,'N')", [
+        ("BA", "Boeing Company Common Stock"), ("NICE", "Nice Ltd."),
+        ("SI", "Shoulder Innovations, Inc. Common Stock"), ("GE", "GE Aerospace Common Stock")])
+    add("INSERT INTO hearings VALUES (?,'T','Finance','HOUSE',118,?,'raw',?,'hsba00')",
+        [("H1", "2023-03-01", "2023-06-01")])
+    add("INSERT INTO participants VALUES ('H1',?,'member',?,'R','TX','H','')",
+        [("Ann Carter", "C1"), ("Bob Carter", "C2")])
+    add("INSERT INTO statements VALUES ('H1',?,?,?)", [
+        (0, "Mr. Carter", "Nice to see you. I want to ask about Boeing today."),
+        (1, "Mr. Roe", "Boeing " + "x" * 20_001)])
+    add("INSERT INTO model_outputs (package_id, seq, task, model, output, created_at) "
+        "VALUES ('H1',0,?,?,?,'t')", [
+            ("combined", "qwen2.5.gguf", "{}"),
+            ("exposure", "llama-3.1-8b.gguf", json.dumps({"exposures": [
+                {"company": "GE Aerospace", "link": "user", "direction": "negative",
+                 "mechanism": "m"},
+                {"company": "Nobody Such", "link": "user", "direction": "negative",
+                 "mechanism": "m"}], "unlisted": ["Private Co"]}))])
+    add("INSERT INTO filings VALUES (?,'Ann','Hill','TX01',2023,?)",
+        [("early", "2022-05-01"), ("late", "2023-05-01")])
+    add("INSERT INTO ptr_documents VALUES (?,'ok',0)", [("early",), ("late",)])
+    trade = ("INSERT INTO ptr_transactions VALUES (?,?,'',?,'ST',?,'P',?,?,"
+             "'$1,001 - $15,000',1001,15000)")
+    add(trade, [
+        ("early", 0, "Silvergate Capital Corporation (SI)", "SI", "2022-04-01", "2022-04-02"),
+        ("early", 1, "Boeing Company (BA)", "BA", "2022-04-01", "2022-04-02"),
+        ("late", 0, "Boeing Company (BA)", "BA", "2022-04-01", "2022-04-02"),
+        ("late", 1, "Boeing Company (BA)", "BA", "2023-12-01", "2023-04-02")])
+    add("INSERT INTO prices VALUES (?,?,10.0)", [
+        ("SPY", "2023-06-02"), ("BA", "2023-06-09"), ("ZZZ", "2023-06-02")])
+    c.commit()
+    c.close()
+    folder = tmp_path / "legislators"
+    folder.mkdir()
+    (folder / "legislators-current.json").write_text(json.dumps([_member("H9", "Hill", 1)]))
+    (folder / "legislators-historical.json").write_text("[]")
+    return build.Sources(db, folder, keys=tmp_path / "keys")
+
+
+@pytest.fixture
+def built(sources, tmp_path):
+    out = tmp_path / "merged.db"
+    assert build.build(sources, out) == {}
+    return sqlite3.connect(out)
+
+
+def one(conn, sql, *args):
+    return conn.execute(sql, args).fetchone()
+
+
+def company(conn, symbol):
+    return one(conn, "SELECT company_id FROM listing WHERE symbol = ? AND company_id IS NOT NULL",
+               symbol)[0]
+
+
+def test_schema_matches_the_design():
+    def columns(ddl):
+        c = sqlite3.connect(":memory:")
+        c.executescript(ddl)
+        return {(t, *r[1:4]) for t, in c.execute("SELECT name FROM sqlite_master WHERE "
+                "type = 'table'") for r in c.execute(f"PRAGMA table_info({t})")}
+    assert columns(SCHEMA) == columns(SQL[0])
+
+
+def test_reused_symbol_keeps_the_better_source(built):
+    # The stored list is undated, so it can't be told apart from the filing: the filing loses.
+    assert one(built, "SELECT company_id, company_match FROM trade WHERE doc_id='early' AND "
+                      "seq=0") == (None, "conflict")
+
+
+def test_later_refiling_never_hides_the_trade(built):
+    rows = built.execute("SELECT doc_id, seq, duplicate_of FROM trade WHERE symbol_as_read='BA' "
+                         "ORDER BY doc_id, seq").fetchall()
+    assert rows == [("early", 1, None), ("late", 0, "early#1"), ("late", 1, None)]
+
+
+def test_impossible_dates_have_no_happened_on(built):
+    assert one(built, "SELECT happened_on, date_flag FROM trade WHERE doc_id='late' AND seq=1"
+               ) == (None, "impossible_dates")
+
+
+def test_people(built):
+    assert one(built, "SELECT person_id, match_rule FROM filer") == ("H9", "surname_state")
+    assert one(built, "SELECT person_match FROM turn WHERE seq=0") == ("several",)
+
+
+def test_mentions(built):
+    rows = built.execute("SELECT seq, matched_text, happened_on FROM mention ORDER BY seq")
+    assert rows.fetchall() == [(0, "Boeing", "2023-03-01"), (1, "Boeing", None)]
+
+
+def test_as_of(built):
+    ba, ge = company(built, "BA"), company(built, "GE")
+
+    def facts(cid, day):
+        return [r[0] for r in built.execute(KNOWN, {"company": cid, "day": day})]
+
+    assert facts(ba, "2022-04-30") == []
+    assert facts(ba, "2023-05-31") == ["trade", "trade"]
+    assert sorted(facts(ba, "2023-06-01")) == [
+        "mention", "mention", "model_answer", "trade", "trade"]
+    assert facts(ge, "2023-05-31") == []
+    assert facts(ge, "2023-06-01") == ["exposure"]
+
+
+def test_entry_price_and_benchmark(built):
+    def entry(symbol, day):
+        return built.execute(ENTRY, {"symbol": symbol, "day": day}).fetchone()
+
+    assert entry("BA", "2023-06-01") is None  # 8 days
+    assert entry("BA", "2023-06-02")[0] == "2023-06-09"
+    assert entry("SPY", "2023-06-01")[0] == "2023-06-02"
+
+
+def test_answers_and_accounting(built):
+    assert built.execute("SELECT knowledge_cutoff FROM model_answer ORDER BY id").fetchall() == [
+        (None,), ("2023-12-31",)]
+    log = dict(built.execute("SELECT reason, rows FROM join_log WHERE join_name = "
+                             "'exposure_name_to_company'"))
+    assert log == {"matched": 1, "unresolved": 1, "unlisted_at_run": 1}
+    assert one(built, "SELECT rows FROM join_log WHERE join_name='price_to_company' AND "
+                      "reason='unlisted'") == (1,)
+
+
+def test_rebuild_keeps_ids(sources, tmp_path):
+    first, second = tmp_path / "a.db", tmp_path / "b.db"
+    build.build(sources, first)
+    assert build.build(sources, second, accepted=first) == {}
+
+
+@pytest.mark.parametrize("name, damage", [
+    ("accounting", "UPDATE join_log SET rows = rows + 1 WHERE reason = 'matched'"),
+    ("fan_out", "UPDATE join_log SET rows_out = rows_out + 1"),
+    ("orphans", "DELETE FROM company"),
+    ("dates", "UPDATE mention SET public_on = '2023-01-01'"),
+])
+def test_each_join_check_fails(built, name, damage):
+    built.execute(damage)
+    assert name in checks.run(built)
+
+
+@pytest.mark.parametrize("name, damage", [
+    ("silent_fall", "UPDATE join_log SET rows = 0 WHERE reason = 'matched'"),
+    ("stable_ids", "DELETE FROM company"),
+])
+def test_each_comparison_fails(built, tmp_path, name, damage):
+    built.execute(damage)
+    assert name in checks.run(built, accepted=tmp_path / "merged.db")

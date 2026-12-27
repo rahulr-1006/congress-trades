@@ -1,10 +1,24 @@
 # Merged dataset design (Phase 3)
 
-**DRAFT, 2026-12-26. Design only: nothing here is built or approved.** Still missing, because both
-need a database read that hasn't been allowed:
+**Approved by the user 2026-12-27 and built** in `src/congress_trades/merged/`, tested on synthetic data
+only. It has not been run on a real database. Still missing until
+`runs/data-audit/blocked_counts.py` and the build are run:
 
-- Row counts for prices joined by company and date.
-- Row counts for chemical links.
+- Row counts for prices joined by company and date, and for chemical links.
+- Every join count of the build itself. Those below are from the earlier trial joins.
+
+```bash
+python -m congress_trades.merged.build --db data/audit.db --out data/merged.db
+```
+
+How the build differs from, or fills in, the text below:
+
+- Join tests are in `merged/checks.py`, not `quality/checks.py`: they run on the built file, not the source.
+- `listing_evidence` covers the stored list, today's symbol files and filings. There is no `sec` source.
+- Filers are matched against the `congress-legislators` list, so most no longer depend on hearing lists.
+- Trades that aren't stock are counted as `not_stock`. SPY has its own company ID, `BENCHMARK`.
+- Witnesses and members without a bioguide ID are one person per hearing, not merged by name.
+- `listing_decisions.csv` starts empty, so renames such as Square and Block show up as conflicts to review.
 
 Numbers come from the audit copy. No returns were computed.
 
