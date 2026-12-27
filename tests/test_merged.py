@@ -174,3 +174,45 @@ def test_each_join_check_fails(built, name, damage):
 def test_each_comparison_fails(built, tmp_path, name, damage):
     built.execute(damage)
     assert name in checks.run(built, accepted=tmp_path / "merged.db")
+
+
+def test_an_older_companys_prices_are_not_credited_to_the_current_holder(sources, tmp_path):
+    c = sqlite3.connect(sources.db)
+    c.execute("INSERT INTO prices VALUES ('SI', '2022-05-02', 100.0)")
+    c.commit()
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    merged = sqlite3.connect(out)
+    assert one(merged, "SELECT COUNT(*) FROM price WHERE symbol = 'SI'") == (0,)
+    assert one(merged, "SELECT rows FROM join_log WHERE join_name = 'price_to_company' AND "
+                       "reason = 'conflict'") == (1,)
+
+
+def test_a_spelling_variant_does_not_hide_a_symbols_prices(sources, tmp_path):
+    c = sqlite3.connect(sources.db)
+    c.execute("UPDATE ptr_transactions SET asset = 'Boeing Co Commo n Stock (BA)' "
+              "WHERE doc_id = 'late' AND seq = 1")
+    c.commit()
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    assert one(sqlite3.connect(out), "SELECT COUNT(*) FROM price WHERE symbol = 'BA'") == (1,)
+
+
+def test_chemical_and_pesticide_links(sources, tmp_path):
+    sources.chemicals = tmp_path / "chem"
+    sources.chemicals.mkdir()
+    (sources.chemicals / "links.csv").write_text(
+        "source,year,substance,cas,role,status,relation,company,facility_id,share,ticker,tier\n"
+        "tri,2025,lead,7439-92-1,reports,,parent,Boeing,F1,,BA,exact\n")
+    (sources.chemicals / "pesticides.csv").write_text(
+        "ticker,tier,registrant,status,approved,ingredients\n"
+        ",unresolved,Nobody,registered,2001-02-03,9\n")
+    out = tmp_path / "m.db"
+    assert build.build(sources, out) == {}
+    merged = sqlite3.connect(out)
+    assert merged.execute(
+        "SELECT source, company_id IS NULL, happened_on, public_on, current_owner_only "
+        "FROM company_link ORDER BY link_id").fetchall() == [
+        ("tri", 0, "2025-12-31", None, 1), ("ppis", 1, "2001-02-03", None, 1)]
+    assert [r for r in merged.execute(KNOWN, {"company": company(merged, "BA"),
+                                              "day": "2030-01-01"}) if r[0] == "link"] == []

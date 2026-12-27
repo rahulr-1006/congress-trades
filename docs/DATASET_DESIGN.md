@@ -336,6 +336,11 @@ known day), `stored_list` (the same, day unknown), `house_filing` (typed by a fi
 A trade joins to a listing by symbol: first the one whose seen range holds the filing date, then the
 only company ever seen with that symbol (`only_candidate`), else it stays unmatched.
 
+Prices join the same way, by their day. For both, there is no `only_candidate` when the symbol also
+carries a conflicting name that shares no words with the settled one: the row may be an older company's.
+This loses some history, counted as `conflict`, until a reviewed decision settles the name. Mentions,
+exposure names and `company_link` rows are matched against current names, so this doesn't apply to them.
+
 ## Join tests
 
 Every join below must pass all of these, on a small synthetic database in `tests/` and again on each

@@ -22,6 +22,7 @@ from pathlib import Path
 from ..chemicals.match import parse_listings
 from ..ingest.people import CHAIR_LABELS, Participant, _family_tokens, resolve_speakers
 from ..market.tickers import Listing, MentionIndex, NameResolver, speaker_surnames
+from ..quality.checks import _same_company as _similar_names
 from . import checks, listings, members
 from .schema import SCHEMA
 
@@ -124,7 +125,11 @@ class Build:
             if len(now) == 1:
                 return now.pop(), "seen_range"
         ever = {g.company_id for g in settled}
-        if len(ever) == 1:
+        # A dated row may belong to whoever else held the symbol, even one that lost the
+        # disagreement. Spelling variants share words; another company's name doesn't.
+        reused = day and any(g.conflict and not any(
+            _similar_names(g.best.name, s.best.name) for s in settled) for g in groups)
+        if len(ever) == 1 and not reused:
             return ever.pop(), "only_candidate"
         return None, "conflict" if groups else "unlisted"
 
@@ -196,7 +201,7 @@ class Build:
                     "person_match": match, "kind": "document_suspected" if document else "speech",
                     "n_chars": len(text), "happened_on": happened, "public_on": pub})
                 for symbol, words in index.find(text, surnames).items():
-                    company = self.company_of(symbol, held)[0]
+                    company = self.company_of(symbol)[0]
                     if words.lower() in BLOCKED_MATCHES:
                         found["blocked_word"] += 1
                     elif not company or (symbol, company) not in self.listing_id:
@@ -312,7 +317,7 @@ class Build:
         found: dict[str, list[dict]] = defaultdict(list)
         for x in output.get("exposures", []):
             symbol = resolver.find(x["company"])
-            company = self.company_of(symbol, held)[0] if symbol else None
+            company = self.company_of(symbol)[0] if symbol else None
             if company:
                 found[company].append(x)
             else:
