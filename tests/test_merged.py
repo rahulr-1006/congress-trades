@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from congress_trades.merged import build, checks
+from congress_trades.merged import build, checks, listings
 from congress_trades.merged.schema import SCHEMA
 from congress_trades.store import SCHEMA as SOURCE_SCHEMA
 
@@ -266,7 +266,7 @@ def test_a_suspected_documents_answer_has_no_day(sources, tmp_path):
                ) == (None,)
 
 
-def test_a_symbol_of_two_companies_is_logged_as_conflict(sources, tmp_path):
+def test_a_symbol_of_two_companies_is_read_by_the_name_mentioned(sources, tmp_path):
     c = sqlite3.connect(sources.db)
     c.execute("UPDATE tickers SET name = 'Boeing Company Common Stock' WHERE symbol = 'BA'")
     c.execute("INSERT INTO filings VALUES ('old','Ann','Hill','TX01',2012,'2012-05-01')")
@@ -284,4 +284,22 @@ def test_a_symbol_of_two_companies_is_logged_as_conflict(sources, tmp_path):
     sources.symbol_files = files
     out = tmp_path / "m.db"
     assert build.build(sources, out) == {}
-    assert log_of(sqlite3.connect(out), "mention_to_company")["conflict"] == 2
+    merged = sqlite3.connect(out)
+    assert log_of(merged, "mention_to_company")["matched"] == 2
+    assert one(merged, "SELECT COUNT(DISTINCT company_id) FROM listing WHERE symbol = 'BA'") == (2,)
+
+
+@pytest.mark.parametrize("name, day, company_id", [
+    ("Alpha", "2030-01-01", "A"),       # the name settles it, whatever the day
+    ("Omega Inc.", "2020-06-01", "B"),
+    ("the miner", "2022-06-01", "B"),   # an alias: the day settles it
+    ("the miner", "2021-06-01", None),
+])
+def test_a_named_company_on_a_symbol_of_two(name, day, company_id):
+    b = build.Build.__new__(build.Build)
+    b.by_symbol = {"ZZ": [
+        listings.Group("ZZ", key, [listings.Evidence("sec", "ZZ", key, "N", d, "r")
+                                   for d in days], company_id=cid)
+        for key, cid, days in (("alpha", "A", ["2020-01-01", "2020-12-31"]),
+                               ("omega", "B", ["2022-01-01", "2022-12-31"]))]}
+    assert b.company_named("ZZ", name, day)[0] == company_id

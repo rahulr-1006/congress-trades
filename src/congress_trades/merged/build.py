@@ -145,6 +145,17 @@ class Build:
             return ever.pop(), "only_candidate"
         return None, "conflict" if groups else "unlisted"
 
+    def company_named(self, symbol: str, name: str, day: str) -> tuple[str | None, str]:
+        """For a company found by name. When the symbol has had several, the name says which,
+        and failing that the day."""
+        company, how = self.company_of(symbol)
+        if company:
+            return company, how
+        key = listings.name_key(name)
+        named = {g.company_id for g in self.by_symbol.get(symbol, [])
+                 if g.company_id and g.key == key}
+        return (named.pop(), "name") if len(named) == 1 else self.company_of(symbol, day)
+
     # ------------------------------------------------------------ hearings
     def hearings(self) -> None:
         for p, t, c, cid, ch, n, held, pub in self.rows(
@@ -218,7 +229,7 @@ class Build:
                 mentioned = index.find(text, surnames)
                 hits += len(mentioned)
                 for symbol, words in mentioned.items():
-                    company, how = self.company_of(symbol)
+                    company, how = self.company_named(symbol, words, held)
                     if words.lower() in BLOCKED_MATCHES:
                         found["blocked_word"] += 1
                     elif not company:
@@ -340,19 +351,19 @@ class Build:
             if task == "exposure":
                 answer = json.loads(output)
                 named += len(answer.get("exposures", [])) + len(answer.get("unlisted", []))
-                self.exposure(resolver, i, p, seq, answer, names)
+                self.exposure(resolver, i, p, seq, held, answer, names)
         self.log("model_answer_to_turn", count, self.count("SELECT COUNT(*) FROM model_outputs"),
                  self.written("model_answer"))
         self.log("exposure_name_to_company", names, named, self.written("exposure_link"))
 
-    def exposure(self, resolver, answer, package, seq, output, count) -> None:
+    def exposure(self, resolver, answer, package, seq, held, output, count) -> None:
         count["unlisted_at_run"] += len(output.get("unlisted", []))
         mentioned = {r[0] for r in self.out.execute(
             "SELECT company_id FROM mention WHERE package_id = ? AND seq = ?", (package, seq))}
         found: dict[str, list[dict]] = defaultdict(list)
         for x in output.get("exposures", []):
             symbol = resolver.find(x["company"])
-            company = self.company_of(symbol)[0] if symbol else None
+            company = self.company_named(symbol, x["company"], held)[0] if symbol else None
             if company:
                 found[company].append(x)
             else:
