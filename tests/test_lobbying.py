@@ -336,3 +336,8 @@ def test_no_model_companies_means_no_keep():
     out = lobbying.score([{"id": "a", "companies": {}}], {"a": []}, {"a": []},
                          suggestions, dict.fromkeys(suggestions, "yes"))
     assert out["decision"] == "drop"
+
+
+def test_null_activities_mean_no_issue_text():
+    [f], _ = lda.parse_page(page(row("a") | {"lobbying_activities": None}))
+    assert f.issues == ()
