@@ -29,8 +29,8 @@ def test_blank_lines_and_names_without_the_word_common():
 
 
 def test_unrelated_symbols_that_share_a_prefix_are_two_companies():
-    m = matcher(("F", "Acme Inc. Common Stock"), ("FOR", "Acme Corporation Common Stock"))
-    assert m.match("Acme") is None
+    m = matcher(("F", "Zyvex Inc. Common Stock"), ("FOR", "Zyvex Corporation Common Stock"))
+    assert m.match("Zyvex") is None
 
 
 def test_abbreviation_that_fits_two_companies_is_not_guessed():
@@ -88,7 +88,8 @@ def test_a_row_without_minerals_survives_the_file(tmp_path):
 
 def test_find_command_applies_every_filter(tmp_path, capsys):
     lookup.write_csv([row("AA", company="Alpha", substance="Lead"),
-                      row("BB", company="Beta", substance="Zinc", minerals=["zinc"])], tmp_path / "links.csv")
+                      row("BB", company="Beta", substance="Zinc", minerals=["zinc"])],
+                     tmp_path / "links.csv")
     for flag, value in [("--substance", "zinc"), ("--ticker", "BB"), ("--company", "beta")]:
         lookup.main(["--data", str(tmp_path), "find", flag, value])
         out = capsys.readouterr().out
