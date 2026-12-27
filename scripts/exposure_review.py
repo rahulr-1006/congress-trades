@@ -3,10 +3,12 @@
     python scripts/exposure_review.py run   --db data/congress.db --model models/<file>.gguf \\
         --out runs/exposure-review
     python scripts/exposure_review.py sheet --out runs/exposure-review
+    python scripts/exposure_review.py score --out runs/exposure-review --answers <file>.json
 
 ``run`` samples statements and stores the model's answers in <out>/review.db, apart from the
 main database because prompts are still changing. It is resumable. ``sheet`` writes
 <out>/review.html, a self-contained page for marking each answer right or wrong.
+``score`` reads that page and the file its Save button downloads, and only prints.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from congress_trades.market.tickers import NameResolver
 from congress_trades.models import Statement
 from congress_trades.signals.exposure import TOPICS, topics
 from congress_trades.store import Store
+from congress_trades.training import review
 
 
 def sample(store: Store, per_topic: dict[str, int], exclude: set, seed: int) -> list[Statement]:
@@ -53,19 +56,19 @@ def run(args) -> None:
     items = sample(main, {"chemicals": args.chemicals, "batteries and minerals": args.minerals},
                    exclude, args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
-    review = Store(args.out / "review.db")
-    review.save_listings(main.listings())
+    db = Store(args.out / "review.db")
+    db.save_listings(main.listings())
     by_hearing: dict[str, list[Statement]] = {}
     for st in items:
         by_hearing.setdefault(st.package_id, []).append(st)
     hearings = {h.package_id: h for h in main.hearings() if h.package_id in by_hearing}
     for pid, sts in by_hearing.items():
-        review.save_hearing(hearings[pid], sts, "")
+        db.save_hearing(hearings[pid], sts, "")
     (args.out / "order.json").write_text(json.dumps([[s.package_id, s.seq] for s in items]))
-    resolver = NameResolver(review.listings())
+    resolver = NameResolver(db.listings())
     engine = LlamaCppEngine(str(args.model), grammar_prefilter_p=0)
     for i, st in enumerate(items, 1):
-        if review.has_output(st, TASK, args.model.name):
+        if db.has_output(st, TASK, args.model.name):
             continue
         t0 = time.perf_counter()
         try:
@@ -74,7 +77,7 @@ def run(args) -> None:
             print(f"[{i}/{len(items)}] {st.package_id}#{st.seq} invalid: {str(e)[:80]}", flush=True)
             continue
         ms = (time.perf_counter() - t0) * 1000
-        review.log_output(st, TASK, args.model.name, out, ms, usage)
+        db.log_output(st, TASK, args.model.name, out, ms, usage)
         print(f"[{i}/{len(items)}] {ms / 1000:.0f}s {out['action']} {out['subject']!r} "
               f"{[(x['company'], x['link'], x['direction']) for x in out['exposures']]} "
               f"rejected={[x['company'] for x in out['rejected']]} unlisted={out['unlisted']}",
@@ -83,11 +86,11 @@ def run(args) -> None:
 
 
 def sheet(args) -> None:
-    review = Store(args.out / "review.db")
-    resolver = NameResolver(review.listings())
-    hearings = {h.package_id: h for h in review.hearings()}
-    texts = {(s.package_id, s.seq): s for pid in hearings for s in review.statements(pid)}
-    outputs = review.outputs()
+    db = Store(args.out / "review.db")
+    resolver = NameResolver(db.listings())
+    hearings = {h.package_id: h for h in db.hearings()}
+    texts = {(s.package_id, s.seq): s for pid in hearings for s in db.statements(pid)}
+    outputs = db.outputs()
     items = []
     for pid, seq in json.loads((args.out / "order.json").read_text()):
         out = outputs.get((pid, seq), {}).get(TASK)
@@ -106,6 +109,11 @@ def sheet(args) -> None:
     print(f"{len(items)} statements, {sum(len(i['exposures']) for i in items)} links -> {path}")
 
 
+def score(args) -> None:
+    items = review.page_items((args.out / "review.html").read_text())
+    print(review.report(review.score(items, json.loads(args.answers.read_text()))))
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -119,7 +127,10 @@ def main() -> None:
     r.set_defaults(func=run)
     s = sub.add_parser("sheet")
     s.set_defaults(func=sheet)
-    for q in (r, s):
+    c = sub.add_parser("score")
+    c.add_argument("--answers", type=Path, required=True)
+    c.set_defaults(func=score)
+    for q in (r, s, c):
         q.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     args.func(args)
