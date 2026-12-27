@@ -194,6 +194,16 @@ CREATE TABLE model_answer (
   knowledge_cutoff TEXT,               -- NULL when no official cutoff is known
   happened_on TEXT, public_on TEXT NOT NULL
 );
+CREATE TABLE exposure_link (            -- from 'exposure' answers: model recall, not the text
+  model_answer_id INTEGER NOT NULL REFERENCES model_answer,
+  company_id TEXT NOT NULL REFERENCES company,
+  name_as_given TEXT NOT NULL,
+  link TEXT NOT NULL CHECK (link IN ('producer','user')),
+  direction TEXT NOT NULL CHECK (direction IN ('positive','negative')),
+  mechanism TEXT NOT NULL,              -- the model's reason, unverified
+  named_in_statement INTEGER NOT NULL,  -- the text names the company too
+  PRIMARY KEY (model_answer_id, company_id)
+);
 CREATE TABLE company_link (
   link_id INTEGER PRIMARY KEY,
   company_id TEXT REFERENCES company,
@@ -231,7 +241,12 @@ UNION ALL
 SELECT 'model_answer', a.happened_on, a.public_on, CAST(a.id AS TEXT)
   FROM model_answer a JOIN mention m USING (package_id, seq)
  WHERE m.company_id = :company AND m.review <> 'false'
-   AND a.public_on <= :day AND m.public_on <= :day
+   AND a.task <> 'exposure' AND a.public_on <= :day AND m.public_on <= :day
+UNION ALL
+SELECT CASE e.named_in_statement WHEN 0 THEN 'exposure' ELSE 'exposure_named' END,
+       a.happened_on, a.public_on, CAST(a.id AS TEXT)
+  FROM exposure_link e JOIN model_answer a ON a.id = e.model_answer_id
+ WHERE e.company_id = :company AND a.public_on <= :day
 UNION ALL
 SELECT 'trade', happened_on, public_on, doc_id || '#' || seq
   FROM trade WHERE company_id = :company AND public_on <= :day AND duplicate_of IS NULL
@@ -246,12 +261,30 @@ SELECT happened_on, adj_close FROM price
  ORDER BY happened_on LIMIT 1;
 ```
 
-A model answer has no `company_id`. It reaches a company only through a `mention` of the same statement,
+A model answer has no `company_id`. Except for `exposure`, it reaches a company only through a `mention` of the same statement,
 the same grounding rule scoring uses: a company the model names but the matcher didn't find never counts.
 One statement can mention several companies, so a reader must take that company's entry from `output`.
 A test that needs a model whose knowledge ends before the hearing also requires
 `knowledge_cutoff < happened_on`. `NULL` fails that, so answers with an unknown cutoff (Qwen2.5, see
 [BACKLOG.md](BACKLOG.md)) are never used in such a test.
+
+### Exposure answers
+
+The `exposure` task names companies nobody mentioned, so most have no `mention`. Each entry in an
+answer's `exposures` list becomes an `exposure_link` row.
+
+- **Name to company.** The name is resolved against `listing` names with `NameResolver`'s cleaning,
+  leaving out listings that ended before the hearing (rule 8). A name that fits no company, or more
+  than one, gets no row.
+- **Accounting.** This join counts names, not answers. `join_log` reasons: `matched`, `unresolved`,
+  `several_companies`, `same_company_twice` (one row kept), `opposite_directions` (no row) and
+  `unlisted_at_run`. `rejected` entries are the model saying there is no link, so they aren't counted.
+- **Never mixed with text evidence.** The as-of query labels these `exposure`, or `exposure_named`
+  when the statement also names the company. `exposure_v0` scores only the first kind. Neither creates
+  a `mention`, and nothing proves the link.
+- **Hindsight.** The run only checked names on the listing table of that day. `unlisted` names were never
+  asked about their link, so companies since delisted are missing even if a later build can resolve
+  the name. The cutoff filter above applies to these rows too.
 
 Of duplicate trades, the row kept is the one with the earliest `public_on`, ties broken by `doc_id` then
 `seq`. Keeping a later filing would hide a trade that was already public.
@@ -316,6 +349,7 @@ build. They are added to `quality/checks.py` in the same registry, each with a c
 | Price to company | The entry query returns nothing when the first price is 8 days later |
 | Model answer to turn | Answers moved by one statement fail `output_alignment`; a `NULL` cutoff never passes the cutoff filter |
 | Link to company | A `current_owner_only` link never appears in the as-of result |
+| Exposure name to company | A company with no `mention` appears as `exposure` from the answer's public day and not before; an unresolved name is counted, not dropped |
 
 ## Hand check of the names from filings
 
