@@ -250,6 +250,8 @@ def main() -> int:
             shutil.copytree(args.root / "src", box / "src", ignore=ignore)
             shutil.copytree(args.root / "tests", box / "tests", ignore=ignore)
             shutil.copy(args.root / "pyproject.toml", box)
+            if (args.root / "scripts").is_dir():  # some tests import from it
+                shutil.copytree(args.root / "scripts", box / "scripts", ignore=ignore)
             boxes.put(box)
 
         tests = args.tests or [str(p.relative_to(args.root)) for p in
