@@ -398,3 +398,9 @@ def test_new_years_day_on_a_saturday_is_not_moved():
 def test_golden_records_are_internally_consistent():
     assert {t[0] for t in golden.TRADES} == set(golden.FILING_ROWS)
     assert all(held < published for _, held, published in golden.HEARINGS)
+
+
+def test_a_price_on_the_decision_day_is_not_an_entry(db):
+    db.executemany("INSERT INTO prices VALUES ('ZZ',?,10.0)", [("2023-03-01",), ("2023-05-01",)])
+    assert checks.late_entries(db, [("ZZ", "2023-03-01")]) == [
+        "ZZ: decided 2023-03-01, first price 2023-05-01"]
