@@ -342,3 +342,88 @@ def test_missing_pypdf_fails_fast(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_pypdf)
     with pytest.raises(RuntimeError, match="pip install"):
         ptx.require_pypdf()
+
+
+def test_date_under_notification_is_not_the_transaction_date():
+    # The second "Date" label is listed first here: the topmost one must still win.
+    head = header()
+    doc = [head[-4], *[f for f in head if f is not head[-4]]]
+    assert ptx._header(head) == ptx._header(sorted(head, key=lambda f: f.y)) == ptx._header(doc)
+
+
+def test_header_bottom_ignores_text_that_is_not_part_of_it():
+    columns, top = ptx._header(header())
+    assert top == 683 - 2
+    assert [c for _, c in columns] == ["owner", "asset", "tx_type", "tx_date", "notified_on",
+                                       "amount", "cap_gains"]
+    # A row just under the header, and a label far below it, do not move the bottom.
+    extra = [Fragment(0, X["asset"], 660, CELL, "Some Asset"),
+             Fragment(0, X["amount"], 600, CELL, "Amount")]
+    assert ptx._header([*header(), *extra]) == (columns, top)
+
+
+def test_cell_starting_at_the_column_edge_belongs_to_it():
+    columns, _ = ptx._header(header())
+    for left, name in columns:
+        assert ptx._column_at(columns, left) == name
+    assert ptx._column_at(columns, columns[0][0] - 0.1) is None
+
+
+def test_pages_are_read_in_order_however_the_fragments_arrive():
+    doc = [*header(1), *row(650, ["Microsoft Corp (MSFT) [ST]"], page=1),
+           *header(0), *row(650, ["Apple Inc. (AAPL) [ST]"])]
+    assert [t.ticker for t in parse_fragments("D1", doc)] == ["AAPL", "MSFT"]
+
+
+def test_nothing_after_the_end_of_the_table_is_read_on_later_pages():
+    doc = [*header(0), *row(650, ["Apple Inc. (AAPL) [ST]"]), *footnote(500),
+           *header(1), *row(650, ["Microsoft Corp (MSFT) [ST]"], page=1)]
+    assert [t.ticker for t in parse_fragments("D1", doc)] == ["AAPL"]
+
+
+def test_two_unparsed_rows_are_plural(monkeypatch):
+    bad = [*row(650, ["A [ST]"], tx_date="x"), *row(600, ["B [ST]"], tx_date="x")]
+    monkeypatch.setattr(ptx, "pdf_fragments", lambda pdf: pdf)
+    assert ptx.read_pdf("D1", [*header(), *bad])[0] == "no transactions (2 unparsed rows)"
+
+
+def test_positions_go_through_both_matrices(monkeypatch):
+    pypdf = pytest.importorskip("pypdf")
+
+    class Page:
+        def extract_text(self, visitor_text):
+            visitor_text(" a\x00 ", [2, 3, 5, 7, 11, 13], [1, 0, 0, 1, 17, 19], None, 12)
+            visitor_text("  ", [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0], None, 12)
+
+    monkeypatch.setattr(pypdf, "PdfReader", lambda f: Namespace(pages=[Page()]))
+    assert ptx.pdf_fragments(b"") == [
+        Fragment(0, 17 * 2 + 19 * 5 + 11, 17 * 3 + 19 * 7 + 13, 12, "a")]
+
+
+def test_only_a_left_margin_heading_below_the_header_ends_the_table():
+    doc = [Fragment(0, 22, 760, 16.0, "C S"), *header(),
+           *row(650, ["I P O Acquisition Holdings [ST]"]),
+           *row(600, ["Apple Inc. (AAPL) [ST]"])]
+    assert len(parse_fragments("D1", doc)) == 2
+
+
+def test_page_id_and_margin_text_inside_the_table_stay_out_of_cells():
+    doc = [*header(), *row(650, ["Apple Inc. (AAPL) [ST]"]),
+           Fragment(0, X["amount"], 639, CELL, "Filing ID #20000001"),
+           Fragment(0, 22, 639, CELL, "margin")]
+    [tx] = parse_fragments("D1", doc)
+    assert (tx.asset, tx.amount) == ("Apple Inc. (AAPL)", "$1,001 - $15,000")
+
+
+def test_a_cell_slightly_above_its_row_baseline_still_belongs_to_it():
+    doc = [*header(), *row(650, ["Apple Inc."]),
+           Fragment(0, X["asset"], 652, CELL, "The")]
+    [tx] = parse_fragments("D1", doc)
+    assert tx.asset == "The Apple Inc."
+
+
+@pytest.mark.parametrize("tail", ["Type", "Gains >", "$200?"])
+def test_each_header_tail_word_moves_the_start_of_the_rows(tail):
+    labels = [f for f in header() if f.y == 706]
+    _, top = ptx._header([*labels, Fragment(0, X["cap"], 684, 12.6, tail)])
+    assert top == 682
