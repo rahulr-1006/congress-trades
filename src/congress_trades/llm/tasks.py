@@ -23,6 +23,11 @@ _FIELDS: dict[str, dict] = {
     "signal_type": {"type": "string"},
     "direction": {"type": "string", "enum": ["positive", "negative", "none"]},
     "summary": {"type": "string"},
+    "subject": {"type": "string"},
+    "action": {"type": "string",
+               "enum": ["restrict", "support", "restrict_imports", "none"]},
+    "reason": {"type": "string"},
+    "link": {"type": "string", "enum": ["producer", "user", "none"]},
 }
 
 
@@ -57,6 +62,10 @@ TASKS: dict[str, TaskSpec] = {
         TaskSpec("combined", "combined.md", ("companies", "tickers", "sectors", "stance", "score",
                                              "policy_signal", "signal_type", "direction",
                                              "summary")),
+        # The three questions asked in turn by exposure.trace_exposure().
+        TaskSpec("exposure_action", "exposure_action.md", ("summary", "subject", "action")),
+        TaskSpec("exposure_companies", "exposure_companies.md", ("companies",)),
+        TaskSpec("exposure_check", "exposure_check.md", ("reason", "link")),
     )
 }
 MAX_STATEMENT_CHARS = 6000  # ~1.5k tokens; keeps prompts inside small context windows

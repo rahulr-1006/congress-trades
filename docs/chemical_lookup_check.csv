@@ -1,0 +1,31 @@
+n,source,reported_company,other_parent,ticker,tier,facility,substance,name_matches_ticker,still_owner_dec_2026,basis,note
+1,tri,BWX TECHNOLOGIES INC,,BWXT,exact,"BABCOCK & WILCOX BARBERTON OPERATIONS, OH",Chromium,yes,yes,facility name / general knowledge,
+2,tri,KADANT INC,,KAI,exact,"SYNTRON MATERIAL HANDLING LLC, MS",Lead,yes,yes,"web search, Dec 2026",Kadant closed its purchase of Syntron Material Handling in January 2019
+3,tri,VALERO ENERGY CORP,,VLO,exact,"VALERO RENEWABLE FUELS LLC, IA",Formic acid,yes,yes,facility name / general knowledge,
+4,tri,NATIONAL GRID USA,NATIONAL GRID PLC,NGG,alias,"NATIONAL GRID E.F. BARRETT POWER STATION, NY","Benzo[g,h,i]perylene",yes,yes,facility name / general knowledge,
+5,tri,RPM INTERNATIONAL INC,,RPM,exact,"TCI INC., GA",Copper compounds,yes,yes,"web search, Dec 2026","RPM lists TCI Powder Coatings, Ellaville GA, as its brand"
+6,usgs,NioCorp Developments Ltd.,,NB,exact,"Elk Creek Plant, Nebraska",Titanium,yes,yes,facility name / general knowledge,
+7,tri,FIRSTENERGY CORP,,FE,exact,"HARRISON POWER STATION, WV",Zinc compounds,yes,yes,facility name / general knowledge,
+8,tri,AMERICAN AXLE & MANUFACTURING HOLDINGS INC,,DCH,alias,"METALDYNE SINTERED STMARYS, PA",Copper,yes,yes,"web search, Dec 2026",American Axle became Dauch Corp in January 2026; ticker AXL became DCH in February 2026
+9,tri,GRAHAM CORP,,GHM,exact,"GRAHAM CORP, NY",Manganese,yes,yes,facility name / general knowledge,
+10,tri,TE CONNECTIVITY LTD,TE CONNECTIVITY PLC,TEL,exact,"TE CONNECTIVITY MANHEIM PA, PA",Lead,yes,yes,facility name / general knowledge,
+11,usgs,Teck Resources Ltd.,,TECK,exact,"NorthMet Plant, Minnesota",Platinum,yes,yes,facility name / general knowledge,NorthMet is a 50/50 Teck-Glencore venture (NewRange); Teck is a part owner
+12,usgs,Nucor Corp.,,NUE,exact,"St. James Parish Plant, Louisiana",Direct-reduced iron,yes,yes,facility name / general knowledge,
+13,tri,CORE MOLDING TECHNOLOGIES INC,,CMT,exact,"CORE MOLDING TECHNOLOGIES, OH",Zinc compounds,yes,yes,facility name / general knowledge,
+14,tri,AAON INC,,AAON,exact,"AAON INC, OK",Chromium,yes,yes,facility name / general knowledge,
+15,tri,POLARIS INDUSTRIES INC,,PII,alias,"POLARIS INDUSTRIES INC, IA",Copper,yes,no,"web search, Dec 2026",Right company for reporting year 2025. The Spirit Lake IA plant left Polaris with Indian Motorcycle in February 2026
+16,cdr,3D SYSTEMS INC,"3D Systems, Inc.",DDD,exact,"3D SYSTEMS AMERICAS DISTRIBUTION CENTER, SC",1-Octadecanol,yes,yes,facility name / general knowledge,
+17,tri,DELTA AIR LINES INC,,DAL,exact,"MONROE ENERGY LLC-TRAINER REFINERY, PA",Ammonia,yes,yes,facility name / general knowledge,Monroe Energy (Trainer refinery) is Delta's subsidiary
+18,usgs,"Aqua Metals, Inc.",,AQMS,exact,"McCarran Refinery, Nevada",Lead,yes,no,"web search, Dec 2026","Right company. The former McCarran lead plant was bought by American Battery Technology in 2023, so the USGS row is out of date"
+19,tri,EDGEWELL PERSONAL CARE CO,,EPC,exact,"SCHICK MANUFACTURING INC, CT",Ammonia,yes,yes,facility name / general knowledge,
+20,tri,TITAN INTERNATIONAL INC,,TWI,exact,"TITAN TIRE CORP OF FREEPORT, IL",Lead compounds,yes,yes,facility name / general knowledge,
+21,tri,THE CARLYLE GROUP INC,,CG,exact,"VANTIVE US HEALTHCARE LLC, AR",Ethylene oxide,yes,yes,"web search, Dec 2026","Vantive was bought by funds Carlyle manages (January 2025), so CG's own exposure is small"
+22,tri,GIBRALTAR INDUSTRIES INC,,ROCK,exact,"FLORENCE CORP OF KANSAS, KS",Manganese,yes,yes,"web search, Dec 2026",Florence Corp has belonged to Gibraltar since 2007
+23,cdr,GERDAU SA,Gerdau USA INC,GGB,exact,"GERDAU AMERISTEEL - CHARLOTTE STEEL MILL, NC",Mill scale (ferrous metal),yes,yes,facility name / general knowledge,
+24,tri,NORTECH SYSTEMS INC,,NSYS,exact,"NORTECH SYSTEMS-MANKATO, MN",Lead,yes,yes,facility name / general knowledge,
+25,tri,DEERE & CO,,DE,exact,"JOHN DEERE WATERLOO WORKS DRIVETRAIN OPERATIONS AND FOUNDRY, IA","Sulfuric acid (acid aerosols including mists, vapo",yes,yes,facility name / general knowledge,
+26,tri,ZIMMER BIOMET HOLDINGS INC,,ZBH,exact,"ZIMMER BIOMET INC, IN",Cobalt,yes,yes,facility name / general knowledge,
+27,tri,SONOCO PRODUCTS CO,,SON,exact,"SONOCO PRODUCTS CO, CA",Lead,yes,yes,facility name / general knowledge,
+28,tri,ROGERS CORP,,ROG,exact,"ROGERS CORP - ROOSEVELT, AZ",Xylene (mixed isomers),yes,yes,facility name / general knowledge,
+29,tri,PEPSICO INC,,PEP,exact,"FRITO LAY INC., CA",Nitrate compounds (water dissociable; reportable o,yes,yes,facility name / general knowledge,
+30,tri,EDISON INTERNATIONAL,,EIX,exact,"CATALINA UTILITIES CENTER, CA",Naphthalene,yes,yes,facility name / general knowledge,"Southern California Edison, Edison International's utility, runs the Catalina plant"

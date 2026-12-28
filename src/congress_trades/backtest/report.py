@@ -42,6 +42,12 @@ def _alpha(ct: CTResult, leg: str, factors: Mapping[date, Factors], hold: int
     return factor_alpha(_leg_series(ct, leg), factors, nw_lags=hold, excess=leg != "long-short")
 
 
+def _sharpe(ct: CTResult, leg: str, factors: Mapping[date, Factors]) -> float:
+    """Annualized Sharpe ratio, on the same days and the same excess returns as ``_alpha``."""
+    rf = {d: 0.0 if leg == "long-short" else f.rf for d, f in factors.items()}
+    return metrics.sharpe([r - rf[d] for d, r in sorted(_leg_series(ct, leg).items()) if d in rf])
+
+
 def primary_leg(events: Sequence[Event]) -> str:
     dirs = {e.direction for e in events}
     return "long-short" if dirs == {1, -1} else "long" if dirs == {1} else "short"
@@ -69,6 +75,7 @@ def ctp_report(
         f"calendar-time portfolios: hold={hold}d, Carhart 4-factor, Newey-West lag={hold}, "
         f"cost={cost_bps:g} bps/side, days need >= {min_positions} positions per leg",
         f"skipped: {len(net.skipped_no_prices)} no price data (delisted?), "
+        f"{len(net.skipped_not_trading)} not trading yet, "
         f"{len(net.skipped_out_of_range)} too recent; "
         f"{_share(len(net.skipped_no_prices), len(events))} of events lost to survivorship",
         f"factor data ends {max(factors)}; later days are excluded from the regressions.",
@@ -88,7 +95,7 @@ def ctp_report(
         out.append(
             f"{leg:<11} {n.days:>5} {avg} {g.alpha_annual:>14.1%} {n.alpha_annual:>12.1%} "
             f"{n.alpha_t:>6.2f} {b[0]:>5.2f} {b[1]:>5.2f} {b[2]:>5.2f} {b[3]:>5.2f} "
-            f"{metrics.sharpe(series):>6.2f} {metrics.max_drawdown(series):>5.0%}")
+            f"{_sharpe(net, leg, factors):>6.2f} {metrics.max_drawdown(series):>5.0%}")
     out.append("short leg = the shorted stocks' own returns: NEGATIVE alpha means the shorts "
                "worked.")
 

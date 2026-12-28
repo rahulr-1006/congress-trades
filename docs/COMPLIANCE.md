@@ -7,7 +7,7 @@
 | Data source | Public? | Notes |
 | --- | --- | --- |
 | GovInfo hearing transcripts | Yes | Official GPO publications, released after the hearing. |
-| Live hearing streams (planned) | Yes | Hearings are open sessions broadcast to the public. Closed/classified sessions are never ingested. |
+| Live hearing streams | Yes | Hearings are open sessions broadcast to the public. Closed/classified sessions are never ingested. |
 | House PTR disclosures | Yes | Published by the Clerk of the House under the STOCK Act. |
 | Market prices (planned) | Yes | Standard end-of-day / delayed market data. |
 

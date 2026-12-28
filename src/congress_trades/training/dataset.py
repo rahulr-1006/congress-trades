@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,10 +40,13 @@ def candidates(store: Store, index: MentionIndex, min_chars: int = 200
     return out
 
 
-def clean_label(label: dict[str, Any], grounded: Iterable[str]) -> dict[str, Any]:
+def clean_label(label: dict[str, Any], grounded: Iterable[str],
+                canonical: Callable[[str], str] = str.upper) -> dict[str, Any]:
+    """Keep only grounded tickers. Pass ``MentionIndex.canonical`` to compare by company, so a
+    teacher's "FB" for Facebook becomes META instead of being dropped."""
     keep = set(grounded)
     out = dict(label)
-    out["tickers"] = [t for t in label.get("tickers", []) if str(t).upper() in keep]
+    out["tickers"] = [c for t in label.get("tickers", []) if (c := canonical(str(t))) in keep]
     return out
 
 
@@ -71,7 +74,8 @@ def build(store: Store, index: MentionIndex, teacher: str, out_dir: Path,
         if h.package_id not in names_by_pid:
             names_by_pid[h.package_id] = speaker_surnames(
                 s.speaker for s in store.statements(h.package_id))
-        cleaned = clean_label(label, index.find(st.text, names_by_pid[h.package_id]))
+        cleaned = clean_label(label, index.find(st.text, names_by_pid[h.package_id]),
+                              index.canonical)
         stats.tickers_dropped += len(label.get("tickers", [])) - len(cleaned["tickers"])
         msgs = messages_for(TASK, h, st) + [
             {"role": "assistant", "content": json.dumps(cleaned, ensure_ascii=False)}]

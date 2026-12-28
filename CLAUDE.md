@@ -16,6 +16,7 @@ function that needs them.
 pip install -e ".[dev]"          # core + pytest/ruff/pypdf (what CI installs)
 pip install -e ".[pdf]"          # + pypdf, needed for `ptr transactions`
 pip install -e ".[dev,llm]"      # + llama-cpp-python, needed for extract/distill
+pip install -e ".[audio]"        # + pywhispercpp (and ffmpeg), needed for `hearings listen`
 pip install -e ".[train]"        # + mlx-lm (macOS only), needed for distill train/export
 
 ruff check .                     # lint (line length 100, rules E,F,I,B,UP)
@@ -58,6 +59,10 @@ Cross-file concepts that aren't obvious from any single file:
   tickers a statement mentions. LLM tickers only count if the index also found them
   (`scoring.llm_v0`, `dataset.clean_label`). It is also the pre-filter that decides which
   statements are sent to the model at all (~2% of statements).
+- **Exposure is grounded differently.** The `exposure` task finds companies nobody named, so the
+  index can't ground it. `NameResolver` only proves the company is listed, not that the link is
+  real. Don't change `clean_name` for it: `MentionIndex` and the pre-registered tests use it.
+- **Live hearings** (`LIVE-` IDs, from `ingest/audio.py`) are kept out of dev and holdout.
 - **Audit log.** Every model call goes through `store.log_output(...)` with latency and token
   usage (`engine.last_usage`). `store.has_output()` makes `extract` and `distill label`
   resumable; don't bypass it.
@@ -70,7 +75,7 @@ Cross-file concepts that aren't obvious from any single file:
   what a transcript-only system can trade on). Returns are measured from the first close
   *after* the decision date.
 - **Polite HTTP.** All network access goes through `http.get` (per-host throttle, retry with
-  backoff, custom User-Agent). No API keys anywhere.
+  backoff, custom User-Agent), except audio streams, which ffmpeg opens. No API keys anywhere.
 
 ## Local-only paths
 
@@ -86,9 +91,9 @@ one area and run only their own tests:
 
 | Area | Owns | Tests |
 | --- | --- | --- |
-| ingest | `ingest/`, `http.py`, `store.py` | `test_hearings`, `test_people`, `test_backfill`, `test_house_ptr`, `test_ptr_transactions`, `test_http`, `test_store_and_analysis` |
+| ingest | `ingest/`, `http.py`, `store.py` | `test_hearings`, `test_people`, `test_backfill`, `test_house_ptr`, `test_ptr_transactions`, `test_http`, `test_store_and_analysis`, `test_audio` |
 | llm | `llm/`, `training/` | `test_llm_tasks`, `test_training` |
-| backtest | `backtest/`, `signals/`, `market/` | `test_event_study`, `test_metrics`, `test_scoring`, `test_market` |
+| backtest | `backtest/`, `signals/`, `market/` | `test_event_study`, `test_metrics`, `test_scoring`, `test_market`, `test_exposure`, `test_member_trades` |
 
 `models.py` and `cli.py` are shared and cause merge conflicts. Only one session should edit
 them at a time.
