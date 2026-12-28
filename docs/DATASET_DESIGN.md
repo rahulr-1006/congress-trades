@@ -1,10 +1,29 @@
 # Merged dataset design (Phase 3)
 
-**DRAFT, 2026-12-26. Design only: nothing here is built or approved.** Still missing, because both
-need a database read that hasn't been allowed:
+**Approved by the user 2026-12-27 and built** in `src/congress_trades/merged/`, tested on synthetic data
+only. It has not been run on a real database. Still missing until
+`runs/data-audit/blocked_counts.py` and the build are run:
 
-- Row counts for prices joined by company and date.
-- Row counts for chemical links.
+- Row counts for prices joined by company and date, and for chemical links.
+- Every join count of the build itself. Those below are from the earlier trial joins.
+
+```bash
+python -m congress_trades.merged.build --db data/audit.db --out data/merged.db
+```
+
+How the build differs from, or fills in, the text below:
+
+- Join tests are in `merged/checks.py`, not `quality/checks.py`: they run on the built file, not the source.
+- `listing_evidence` covers the stored list, today's symbol files and filings. There is no `sec` source.
+- Filers are matched against the `congress-legislators` list, so most no longer depend on hearing lists.
+- Trades that aren't stock are counted as `not_stock`. SPY has its own company ID, `BENCHMARK`.
+- Witnesses and members without a bioguide ID are one person per hearing, not merged by name.
+- A row whose parent is missing (a trade with no filing, an answer with no statement) is not written and
+  is counted as `no_filing`, `no_hearing` or `no_statement`.
+- An answer about a suspected document has no `happened_on`, like its turn.
+- **`exposure_link` will be empty in a real build.** The exposure answers are in
+  `runs/exposure-review/review.db`, not in `audit.db`, and nothing imports them yet.
+- `listing_decisions.csv` starts empty, so renames such as Square and Block show up as conflicts to review.
 
 Numbers come from the audit copy. No returns were computed.
 
@@ -322,6 +341,11 @@ known day), `stored_list` (the same, day unknown), `house_filing` (typed by a fi
 A trade joins to a listing by symbol: first the one whose seen range holds the filing date, then the
 only company ever seen with that symbol (`only_candidate`), else it stays unmatched.
 
+Prices join the same way, by their day. For both, there is no `only_candidate` when the symbol also
+carries a conflicting name that shares no words with the settled one: the row may be an older company's.
+This loses some history, counted as `conflict`, until a reviewed decision settles the name. Mentions,
+exposure names and `company_link` rows are matched against current names, so this doesn't apply to them.
+
 ## Join tests
 
 Every join below must pass all of these, on a small synthetic database in `tests/` and again on each
@@ -330,8 +354,8 @@ build. They are added to `quality/checks.py` in the same registry, each with a c
 
 | Test | Passes when | On failure |
 | --- | --- | --- |
-| Accounting | `rows_in` equals the sum of `rows` over all reasons | STOP |
-| No fan-out | `rows_out` equals `rows_in`; a join adds no rows | STOP |
+| Accounting | `rows_in`, counted from the source, equals the sum of `rows` over all reasons | STOP |
+| No fan-out | `rows_out`, counted in the built table, equals `rows_in` less the reasons that deliberately write nothing (`merged/checks.py`) | STOP |
 | No orphans | Every non-empty ID exists in its parent table | STOP |
 | Dates | `public_on >= happened_on`, and no child is public before its parent | STOP |
 | No lookahead | Adding rows with `public_on > :day` leaves the as-of result unchanged | STOP |
