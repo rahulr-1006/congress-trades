@@ -22,16 +22,17 @@ action must be the U.S. government's.
 ## In order
 
 1. Label by hand up to about statement 30, in page order, without looking at the blind review. Then compare.
-2. Decide whether a passing mention of a policy counts as an action.
+2. Count a policy only when the speaker discusses a specific rule, bill, tax credit or ban (decided
+   2026-12-27). A passing mention, such as "the 2032 EV mandate" with no details, is no action.
 3. Rewrite the `exposure_action` prompt to miss fewer actions, and test it on statements outside these 100.
 4. Choose between the chemical lookup and fine-tuning only if errors remain. These 100 are never training data.
 
 ## Also open
 
-- **Lobbying-filings test** (`research-backlog`): ready, but it needs every policy action labeled. Before any
-  search, decide whether to require at least one real match and to count each product and company once.
-- **Joined dataset** (`data-quality`): code written and tested on made-up data only. Needs mutation testing,
-  review, and a run on a copy of the real data.
+- **Lobbying-filings test** (`research-backlog`): needs every policy action labeled. Two rules were tightened on
+  2026-12-27, before any search: at least one real match is required, and each product and company pair counts once.
+- **Joined dataset** (`src/congress_trades/merged/`): reviewed, but tested on made-up data only. Needs a run on a
+  copy of the real data.
 - **House trades** (PR #5): ready to merge. Filings already stored keep the old parser's rows until re-read.
 - **Company list:** still needs a refresh, with the old list kept.
 - **Not now:** scanned House filings, Senate trades, SEC delisting dates.
